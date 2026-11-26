@@ -1,0 +1,81 @@
+# TAD Positioner
+
+English | [Português](README.pt-BR.md)
+
+3D Slicer extension to position mini-implants (TADs, temporary anchorage devices) and other 3D models (STL, PLY, OBJ) on CT scans. Other models can be, for example, an orthodontic button to show the surgeon where to bond it, or a guide.
+
+Tested on 3D Slicer 5.12.3 (macOS).
+
+## Install
+
+From the Extensions Manager (after publication): search for **TAD Positioner**.
+
+Source code: https://github.com/AlanCLins/SlicerTADPositioner
+
+Manually:
+
+1. In Slicer, open **Edit > Application Settings > Modules**.
+2. In **Additional module paths**, add the `TADPositioner` folder (the one that contains `TADPositioner.py`).
+3. Restart Slicer.
+4. The module is in **Orthodontics > TAD Positioner**.
+
+## Models
+
+- **Add STL...** accepts STL, PLY and OBJ, several at once. The dialog opens in the last folder used.
+- The model is placed **at the position saved in the file**. If it is far away, use **Bring to slice center**, which moves it to the middle of the axial slice.
+- The list shows **every model in the scene**, including those loaded with Add Data or dropped onto the window. The name is the file name.
+- The model selected in the list is the one that moves.
+- **Locked:** a locked model shows no handles and does not move. Models that enter the scene without the **Add STL...** button arrive locked; uncheck to move them.
+- The module does not change model colors. The selected model has a thicker outline in the slice views.
+- **Remove** asks for confirmation and does not delete the original file.
+
+## Moving
+
+### 3D view
+
+| Handle | What it does |
+| --- | --- |
+| Rings | Rotate the model in each of the three planes |
+| Larger arrow | Moves the model |
+| Smaller arrow | Moves only the lines (the rotation center) |
+
+One axis (blue) follows the long axis of the model.
+
+### Slice views
+
+| Handle | What it does |
+| --- | --- |
+| Center point | Drag to move the model in the slice plane |
+| Blue circle | Drag to rotate the model in the slice plane |
+| Shift + click | Brings the model to the clicked point without changing its angle; the rotation center lands on the point |
+
+### Any view
+
+- **Option** (Mac) or **Alt** (Windows) makes the movement slower.
+- Clicking another unlocked model selects it.
+- Turning **Adjust** off prevents any movement.
+
+## Slices, measurements and planning
+
+- **Slices:** show or hide the models in the slice views; choose whether the slices follow the model, align to its long axis or stay still.
+- **Measurements:** click two points to measure a distance.
+- **Save planning:** saves the models, positions, names and locks in a folder, without the CT scan. The dialog suggests a subfolder of the CT scan folder with date and time (for example `Planning 2026-11-21 14h30`); if that is not possible, it opens in the last folder used.
+- **Resume:** open the CT scan and drag the `planning.mrml` file from the folder into Slicer.
+
+## Language
+
+The panel follows the Slicer language (Edit > Application Settings > Internationalization). If internationalization is off, it follows the preferred languages of the operating system. Available: English and Brazilian Portuguese.
+
+To update the translation after changing module texts, run `python3 Utilities/update_translations.py`.
+
+## Tests
+
+In Slicer, with the module open, expand **Reload & Test** (developer mode) and click **Reload and Test**.
+
+## Disclaimer
+
+Planning support tool. It does not replace the clinician's review and it is not an approved medical device.
+
+## Author and license
+
+Alan Camara Lins (Brazil) – Instagram [@alancamaralins](https://www.instagram.com/alancamaralins/). MIT License (see `LICENSE`).
