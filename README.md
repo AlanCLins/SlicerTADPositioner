@@ -6,6 +6,12 @@ English | [Português](README.pt-BR.md)
 
 Tested on 3D Slicer 5.12.3 (macOS).
 
+![TAD Positioner in 3D Slicer](Screenshots/1.png)
+
+## Modules
+
+- **TAD Positioner** (Orthodontics): moves mini-implants (TADs) and other 3D models with handles in the 3D view (rings to rotate, arrows to move) and in the slice views (drag point, rotation circle, Shift + click), measures distances and saves the planning without the CT scan.
+
 ## Install
 
 From the Extensions Manager (after publication): search for **TAD Positioner**.
@@ -78,4 +84,4 @@ Planning support tool. It does not replace the clinician's review and it is not 
 
 ## Author and license
 
-Alan Camara Lins (Brazil) – Instagram [@alancamaralins](https://www.instagram.com/alancamaralins/). MIT License (see `LICENSE`).
+Alan Camara Lins (Brazil) – Instagram [@alancamaralins](https://www.instagram.com/alancamaralins/). MIT License (see `LICENSE.txt`).

@@ -6,6 +6,12 @@ Extensão do 3D Slicer para mover mini-implantes (mini-implants, TADs) e outros 
 
 Testada no 3D Slicer 5.12.3 (macOS).
 
+![TAD Positioner no 3D Slicer](Screenshots/1.png)
+
+## Módulos
+
+- **TAD Positioner** (Orthodontics): move mini-implantes (TADs) e outros objetos 3D com controles na vista 3D (círculos para girar, setas para mover) e nos cortes (ponto para arrastar, círculo para girar, Shift + clique), mede distâncias e salva o planejamento sem a tomografia.
+
 ## Instalar
 
 1. No Slicer, abra **Edit > Application Settings > Modules**.
@@ -74,4 +80,4 @@ Para atualizar a tradução depois de mudar textos do módulo, rode `python3 Uti
 
 ## Autoria e licença
 
-Alan Camara Lins (Brasil) – Instagram [@alancamaralins](https://www.instagram.com/alancamaralins/). Licença MIT (arquivo `LICENSE`).
+Alan Camara Lins (Brasil) – Instagram [@alancamaralins](https://www.instagram.com/alancamaralins/). Licença MIT (arquivo `LICENSE.txt`).
