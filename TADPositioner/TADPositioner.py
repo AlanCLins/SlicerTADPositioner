@@ -555,7 +555,20 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         sceneObject.setLocked(locked)
         if locked and self.drag is not None and sceneObject is self.active:
             self.drag = None
+        if not locked:
+            self._showContour(sceneObject)
         self._refreshAll()
+
+    def _showContour(self, sceneObject):
+        """Liga o contorno nos cortes (modelos abertos pelo Add Data chegam com ele desligado)."""
+        display = sceneObject.modelNode.GetDisplayNode()
+        if display is None:
+            return
+        key = id(sceneObject.modelNode)
+        if key in self.originalVisibility2D:  # "Mostrar objetos nos cortes" desligado: vale quando religar
+            self.originalVisibility2D[key] = True
+        else:
+            display.SetVisibility2D(True)
 
     def bringToSliceCenter(self, sceneObject):
         """Leva o centro do giro do objeto para o meio do corte axial."""
@@ -1872,6 +1885,20 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         handles = [node for node in slicer.util.getNodesByClass("vtkMRMLModelNode") if node.GetHideFromEditors()]
         for node in handles:
             self.assertIsNone(self.logic.objectFor(node), "controles internos não entram na lista")
+
+        # Modelos abertos pelo Add Data chegam sem contorno nos cortes; destravar deve ligá-lo.
+        modelNode.GetDisplayNode().SetVisibility2D(False)
+        self.widget.setLocked(sceneObject, False)
+        self.assertTrue(modelNode.GetDisplayNode().GetVisibility2D(), "destravar liga o contorno nos cortes")
+
+        # Com "Mostrar objetos nos cortes" desligado, o contorno só aparece ao religar.
+        self.widget.setLocked(sceneObject, True)
+        modelNode.GetDisplayNode().SetVisibility2D(False)
+        self.widget.showInSlicesCheck.checked = False
+        self.widget.setLocked(sceneObject, False)
+        self.assertFalse(modelNode.GetDisplayNode().GetVisibility2D())
+        self.widget.showInSlicesCheck.checked = True
+        self.assertTrue(modelNode.GetDisplayNode().GetVisibility2D())
 
     def testLockBlocksMovement(self):
         sceneObject = self.add()
