@@ -4,222 +4,347 @@
   <context>
     <name>TADPositioner</name>
     <message>
-      <location filename="../../TADPositioner.py" line="98" />
+      <location filename="../../TADPositioner.py" line="124" />
       <source>planning.mrml</source>
       <translation>planejamento.mrml</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="102" />
+      <location filename="../../TADPositioner.py" line="128" />
       <source>3D models (*.stl *.ply *.obj)</source>
       <translation>Modelos 3D (*.stl *.ply *.obj)</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="109" />
+      <location filename="../../TADPositioner.py" line="135" />
       <source>TAD Positioner</source>
       <translation>TAD Positioner</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="112" />
-      <source>Positions mini-implants (TADs) and other 3D models (STL, PLY, OBJ) on the CT scan.&lt;br&gt;&lt;br&gt;&lt;b&gt;List:&lt;/b&gt; shows all models in the scene; the selected one is the one that moves. Locked models do not move. Models that were already in the scene arrive locked.&lt;br&gt;&lt;b&gt;In the 3D view:&lt;/b&gt; the rings rotate; at each end of the axes, the larger arrow moves the model and the smaller arrow moves only the lines (the rotation center).&lt;br&gt;&lt;b&gt;In the slice views:&lt;/b&gt; drag the center point to move in the plane, drag the blue circle to rotate and use Shift + click to bring the model to the clicked point.&lt;br&gt;&lt;b&gt;Option (Mac) or Alt (Windows)&lt;/b&gt; makes the movement slower.&lt;br&gt;&lt;b&gt;Planning:&lt;/b&gt; to resume, open the CT scan and drag the {file} file from the saved folder into Slicer.</source>
-      <translation>Move mini-implantes (TADs) e outros objetos 3D (STL, PLY, OBJ) sobre a tomografia.&lt;br&gt;&lt;br&gt;&lt;b&gt;Lista:&lt;/b&gt; mostra todos os objetos da cena; o selecionado é o que se move. Objetos travados não se movem. Os que já estavam na cena entram travados.&lt;br&gt;&lt;b&gt;Na vista 3D:&lt;/b&gt; os círculos giram; em cada extremidade dos eixos, a seta maior move o objeto e a seta menor move só as linhas (o centro do giro).&lt;br&gt;&lt;b&gt;Nos cortes:&lt;/b&gt; arraste o ponto central para mover no plano, arraste o círculo azul para girar e use Shift + clique para levar o objeto até o ponto clicado.&lt;br&gt;&lt;b&gt;Option (Mac) ou Alt (Windows)&lt;/b&gt; deixa o movimento mais lento.&lt;br&gt;&lt;b&gt;Planejamento:&lt;/b&gt; para retomar, abra a tomografia e arraste o arquivo {file} da pasta salva para o Slicer.</translation>
+      <location filename="../../TADPositioner.py" line="138" />
+      <source>Positions mini-implants (TADs) and other 3D models (STL, PLY, OBJ) on the CT scan.&lt;br&gt;&lt;br&gt;&lt;b&gt;List:&lt;/b&gt; shows all models in the scene; the selected one is the one that moves. Locked models do not move. Models that were already in the scene arrive locked.&lt;br&gt;&lt;b&gt;In the 3D view:&lt;/b&gt; the rings rotate; the arrows at the ends of the axes move the model; Shift + arrow moves only the lines (the rotation center). Dragging the model itself moves it in the screen plane.&lt;br&gt;&lt;b&gt;In the slice views:&lt;/b&gt; drag the center point or the model itself to move in the plane, drag the blue circle to rotate and use Shift + click to bring the model to the clicked point.&lt;br&gt;&lt;b&gt;Eyes in the list:&lt;/b&gt; show or hide each model in 3D, in the slices, and its safety margin (a transparent band 0.75 mm around it in the slices).&lt;br&gt;&lt;b&gt;Create mini-implant:&lt;/b&gt; generates a mini-implant with its own design from the chosen thread length, transmucosal height and diameter.&lt;br&gt;&lt;b&gt;Option (Mac) or Alt (Windows)&lt;/b&gt; makes the movement slower.&lt;br&gt;&lt;b&gt;Planning:&lt;/b&gt; to resume, open the CT scan and drag the {file} file from the saved folder into Slicer.</source>
+      <translation>Move mini-implantes (TADs) e outros objetos 3D (STL, PLY, OBJ) sobre a tomografia.&lt;br&gt;&lt;br&gt;&lt;b&gt;Lista:&lt;/b&gt; mostra todos os objetos da cena; o selecionado é o que se move. Objetos travados não se movem. Os que já estavam na cena entram travados.&lt;br&gt;&lt;b&gt;Na vista 3D:&lt;/b&gt; os círculos giram; as setas nas pontas dos eixos movem o objeto; Shift + seta move só as linhas (o centro do giro). Arrastar o próprio objeto o move no plano da tela.&lt;br&gt;&lt;b&gt;Nos cortes:&lt;/b&gt; arraste o ponto central ou o próprio objeto para mover no plano, arraste o círculo azul para girar e use Shift + clique para levar o objeto até o ponto clicado.&lt;br&gt;&lt;b&gt;Olhos da lista:&lt;/b&gt; mostram ou escondem cada objeto no 3D, nos cortes e a margem de segurança (faixa transparente de 0,75 mm em volta dele nos cortes).&lt;br&gt;&lt;b&gt;Criar mini-implante:&lt;/b&gt; gera um mini-implante de desenho próprio com o comprimento de rosca, a altura do transmucoso e o diâmetro escolhidos.&lt;br&gt;&lt;b&gt;Option (Mac) ou Alt (Windows)&lt;/b&gt; deixa o movimento mais lento.&lt;br&gt;&lt;b&gt;Planejamento:&lt;/b&gt; para retomar, abra a tomografia e arraste o arquivo {file} da pasta salva para o Slicer.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="124" />
+      <location filename="../../TADPositioner.py" line="155" />
       <source>Planning support tool. It does not replace the clinician's review and it is not an approved medical device.</source>
       <translation>Ferramenta de apoio ao planejamento. Não substitui a conferência do profissional e não é um dispositivo médico aprovado.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="137" />
+      <location filename="../../TADPositioner.py" line="168" />
       <source>The file does not contain a valid surface.</source>
       <translation>O arquivo não contém uma superfície válida.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="290" />
+      <location filename="../../TADPositioner.py" line="438" />
+      <source>Ø{diameter} × L{length} × T{transmucosal}</source>
+      <translation>Ø{diameter} × C{length} × T{transmucosal}</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="587" />
       <source>{name} (position)</source>
       <translation>{name} (posição)</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="595" />
+      <location filename="../../TADPositioner.py" line="1006" />
       <source>Planning {date}</source>
       <translation>Planejamento {date}</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="609" />
+      <location filename="../../TADPositioner.py" line="1020" />
       <source>model</source>
       <translation>objeto</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="644" />
+      <location filename="../../TADPositioner.py" line="1055" />
       <source>Could not save {file}</source>
       <translation>Não foi possível gravar {file}</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="650" />
+      <location filename="../../TADPositioner.py" line="1061" />
       <source>Could not save the position of {name}</source>
       <translation>Não foi possível gravar a posição de {name}</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="836" />
+      <location filename="../../TADPositioner.py" line="1283" />
       <source>TAD Positioner handles</source>
       <translation>Controles do TAD Positioner</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="851" />
+      <location filename="../../TADPositioner.py" line="1297" />
       <source>TAD Positioner handle</source>
       <translation>Controle do TAD Positioner</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1337" />
+      <location filename="../../TADPositioner.py" line="1913" />
       <source>Models</source>
       <translation>Objetos</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1340" />
+      <location filename="../../TADPositioner.py" line="1917" />
       <source>Add STL...</source>
       <translation>Adicionar STL...</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1341" />
+      <location filename="../../TADPositioner.py" line="1918" />
       <source>Accepts STL, PLY and OBJ. The model is placed at the position saved in the file.</source>
       <translation>Aceita STL, PLY e OBJ. O objeto entra na posição gravada no arquivo.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1347" />
+      <location filename="../../TADPositioner.py" line="1921" />
+      <source>Create mini-implant...</source>
+      <translation>Criar mini-implante...</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1922" />
+      <source>Generates a mini-implant with the chosen thread length, transmucosal height and diameter (own design, estimated shape; not a commercial product).</source>
+      <translation>Gera um mini-implante com o comprimento de rosca, a altura do transmucoso e o diâmetro escolhidos (desenho próprio, formato estimado; não é um produto comercial).</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1932" />
+      <source>3D</source>
+      <translation>3D</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1932" />
       <source>Locked</source>
       <translation>Travado</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1347" />
+      <location filename="../../TADPositioner.py" line="1932" />
+      <source>Margin</source>
+      <translation>Margem</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1932" />
       <source>Model</source>
       <translation>Objeto</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1357" />
-      <source>Bring to slice center</source>
-      <translation>Trazer para o centro do corte</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1358" />
-      <source>Moves the selected model to the center of the axial slice.</source>
-      <translation>Leva o objeto selecionado para o meio do corte axial.</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1363" />
-      <source>Duplicate</source>
-      <translation>Duplicar</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1366" />
-      <source>Remove</source>
-      <translation>Remover</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1372" />
-      <source>Adjustment</source>
-      <translation>Ajuste</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1375" />
-      <source>Adjust</source>
-      <translation>Ajustar</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1378" />
-      <source>When off, no model moves.</source>
-      <translation>Desligado, nenhum objeto se move.</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1382" />
-      <source>Reset the rotation center to the middle of the model</source>
-      <translation>Voltar o centro do giro ao meio do objeto</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1387" />
-      <source>&lt;b&gt;3D:&lt;/b&gt; rings rotate; the larger arrow moves the model; the smaller arrow moves only the lines.&lt;br&gt;&lt;b&gt;Slices:&lt;/b&gt; the point moves; the blue circle rotates; Shift + click brings the model to the point.&lt;br&gt;&lt;b&gt;Option (Mac) / Alt (Windows):&lt;/b&gt; slower movement. Locked models do not move.</source>
-      <translation>&lt;b&gt;3D:&lt;/b&gt; círculos giram; seta maior move o objeto; seta menor move só as linhas.&lt;br&gt;&lt;b&gt;Cortes:&lt;/b&gt; ponto move; círculo azul gira; Shift + clique leva o objeto ao ponto.&lt;br&gt;&lt;b&gt;Option (Mac) / Alt (Windows):&lt;/b&gt; movimento mais lento. Objetos travados não se movem.</translation>
-    </message>
-    <message>
-      <location filename="../../TADPositioner.py" line="1397" />
+      <location filename="../../TADPositioner.py" line="1932" />
       <source>Slices</source>
       <translation>Cortes</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1400" />
-      <source>Show models in the slice views</source>
-      <translation>Mostrar objetos nos cortes</translation>
+      <location filename="../../TADPositioner.py" line="1933" />
+      <source>Show or hide the model in the 3D view</source>
+      <translation>Mostra ou esconde o objeto na vista 3D</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1407" />
+      <location filename="../../TADPositioner.py" line="1934" />
+      <source>Show or hide the model outline in the slice views</source>
+      <translation>Mostra ou esconde o contorno do objeto nos cortes</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1936" />
+      <source>Safety margin: a transparent band {distance} mm around the model in the slice views</source>
+      <translation>Margem de segurança: faixa transparente de {distance} mm em volta do objeto nos cortes</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1950" />
+      <source>Bring to slice center</source>
+      <translation>Trazer para o centro do corte</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1951" />
+      <source>Moves the selected model to the center of the axial slice.</source>
+      <translation>Leva o objeto selecionado para o meio do corte axial.</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1956" />
+      <source>Duplicate</source>
+      <translation>Duplicar</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1959" />
+      <source>Change size...</source>
+      <translation>Mudar medidas...</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1960" />
+      <source>Changes the measurements of a mini-implant created by this module, keeping its position.</source>
+      <translation>Muda as medidas de um mini-implante criado pelo módulo, mantendo a posição.</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1963" />
+      <source>Remove</source>
+      <translation>Remover</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1969" />
+      <source>Adjustment</source>
+      <translation>Ajuste</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1972" />
+      <source>Adjust</source>
+      <translation>Ajustar</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1975" />
+      <source>When off, no model moves.</source>
+      <translation>Desligado, nenhum objeto se move.</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1979" />
+      <source>Reset the rotation center to the middle of the model</source>
+      <translation>Voltar o centro do giro ao meio do objeto</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="1984" />
+      <source>&lt;b&gt;3D:&lt;/b&gt; rings rotate; arrows move the model; Shift + arrow moves only the lines; dragging the model itself moves it in the screen plane.&lt;br&gt;&lt;b&gt;Slices:&lt;/b&gt; the point or the model itself moves; the blue circle rotates; Shift + click brings the model to the point.&lt;br&gt;&lt;b&gt;Option (Mac) / Alt (Windows):&lt;/b&gt; slower movement. Locked models do not move.</source>
+      <translation>&lt;b&gt;3D:&lt;/b&gt; os círculos giram; as setas movem o objeto; Shift + seta move só as linhas; arrastar o próprio objeto o move no plano da tela.&lt;br&gt;&lt;b&gt;Cortes:&lt;/b&gt; o ponto ou o próprio objeto movem; o círculo azul gira; Shift + clique leva o objeto até o ponto.&lt;br&gt;&lt;b&gt;Option (Mac) / Alt (Windows):&lt;/b&gt; movimento mais lento. Objetos travados não se movem.</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2002" />
       <source>Follow the model</source>
       <translation>Acompanhar o objeto</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1408" />
+      <location filename="../../TADPositioner.py" line="2003" />
       <source>Align to the long axis</source>
       <translation>Alinhar ao longo eixo</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1409" />
+      <location filename="../../TADPositioner.py" line="2004" />
       <source>Stay still</source>
       <translation>Ficar parados</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1411" />
+      <location filename="../../TADPositioner.py" line="2006" />
       <source>Slice views should:</source>
       <translation>Os cortes devem:</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1415" />
+      <location filename="../../TADPositioner.py" line="2010" />
       <source>Measurements</source>
       <translation>Medidas</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1418" />
+      <location filename="../../TADPositioner.py" line="2013" />
       <source>Measure distance (click two points)</source>
       <translation>Medir distância (clicar em dois pontos)</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1426" />
+      <location filename="../../TADPositioner.py" line="2021" />
       <source>Clear measurements</source>
       <translation>Apagar medidas</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1431" />
+      <location filename="../../TADPositioner.py" line="2026" />
       <source>Planning</source>
       <translation>Planejamento</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1434" />
+      <location filename="../../TADPositioner.py" line="2029" />
       <source>Save planning...</source>
       <translation>Salvar planejamento...</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1435" />
+      <location filename="../../TADPositioner.py" line="2030" />
       <source>Saves the models, positions, names and locks, without the CT scan.</source>
       <translation>Grava os objetos, as posições, os nomes e as travas, sem a tomografia.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1439" />
+      <location filename="../../TADPositioner.py" line="2034" />
       <source>To resume: open the CT scan and drag the {file} file into Slicer.</source>
       <translation>Para retomar: abra a tomografia e arraste o arquivo {file} para o Slicer.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1499" />
+      <location filename="../../TADPositioner.py" line="2089" />
+      <source>Hidden in 3D (click to show)</source>
+      <translation>Escondido no 3D (clique para mostrar)</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2089" />
+      <source>Shown in 3D (click to hide)</source>
+      <translation>Visível no 3D (clique para esconder)</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2091" />
+      <source>Hidden in the slices (click to show)</source>
+      <translation>Escondido nos cortes (clique para mostrar)</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2091" />
+      <source>Shown in the slices (click to hide)</source>
+      <translation>Visível nos cortes (clique para esconder)</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2093" />
+      <source>Safety margin hidden (click to show)</source>
+      <translation>Margem de segurança escondida (clique para mostrar)</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2093" />
+      <source>Safety margin shown (click to hide)</source>
+      <translation>Margem de segurança visível (clique para esconder)</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2130" />
       <source>“{name}” is under a non-linear transform and cannot be moved by this module.</source>
       <translation>“{name}” está sob uma transformação não linear e não pode ser movido pelo módulo.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1518" />
+      <location filename="../../TADPositioner.py" line="2149" />
       <source>Add STL</source>
       <translation>Adicionar STL</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1529" />
+      <location filename="../../TADPositioner.py" line="2160" />
       <source>Could not open:</source>
       <translation>Não foi possível abrir:</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1546" />
+      <location filename="../../TADPositioner.py" line="2188" />
+      <source>Generating the mini-implant...</source>
+      <translation>Gerando o mini-implante...</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2201" />
+      <source>Change mini-implant size</source>
+      <translation>Mudar medidas do mini-implante</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2201" />
+      <source>Create mini-implant</source>
+      <translation>Criar mini-implante</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2203" />
+      <source>Own design with an estimated shape, generated from the measurements below. It is not a commercial product.</source>
+      <translation>Desenho próprio, com formato estimado, gerado a partir das medidas abaixo. Não é um produto comercial.</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2209" />
+      <source>Diameter (mm):</source>
+      <translation>Diâmetro (mm):</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2209" />
+      <source>Thread length (mm):</source>
+      <translation>Comprimento da rosca (mm):</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2209" />
+      <source>Transmucosal height (mm):</source>
+      <translation>Altura do transmucoso (mm):</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2224" />
+      <source>Apply</source>
+      <translation>Aplicar</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2224" />
+      <source>Create</source>
+      <translation>Criar</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2226" />
+      <source>Cancel</source>
+      <translation>Cancelar</translation>
+    </message>
+    <message>
+      <location filename="../../TADPositioner.py" line="2260" />
       <source>Remove “{name}” from the scene?
 
 The original file on the computer is not deleted.</source>
@@ -228,27 +353,27 @@ The original file on the computer is not deleted.</source>
 O arquivo original no computador não é apagado.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1574" />
+      <location filename="../../TADPositioner.py" line="2288" />
       <source>Planning folder (*)</source>
       <translation>Pasta do planejamento (*)</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1574" />
+      <location filename="../../TADPositioner.py" line="2288" />
       <source>Save planning</source>
       <translation>Salvar planejamento</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1579" />
+      <location filename="../../TADPositioner.py" line="2293" />
       <source>A file with this name already exists. Choose another name for the folder.</source>
       <translation>Já existe um arquivo com esse nome. Escolha outro nome para a pasta.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1583" />
+      <location filename="../../TADPositioner.py" line="2297" />
       <source>This folder already exists and is not empty. Save the planning in it, replacing files with the same name?</source>
       <translation>Essa pasta já existe e não está vazia. Gravar o planejamento nela, substituindo arquivos de mesmo nome?</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1595" />
+      <location filename="../../TADPositioner.py" line="2309" />
       <source>Planning saved in:
 {path}
 
@@ -259,7 +384,7 @@ To resume, open the CT scan and drag {file} into Slicer.</source>
 Para retomar, abra a tomografia e arraste {file} para o Slicer.</translation>
     </message>
     <message>
-      <location filename="../../TADPositioner.py" line="1610" />
+      <location filename="../../TADPositioner.py" line="2324" />
       <source>Measurement {number}</source>
       <translation>Medida {number}</translation>
     </message>
