@@ -34,6 +34,12 @@ Manually:
 - **Locked:** a locked model shows no handles and does not move. Models that enter the scene without the **Add STL...** button arrive locked; uncheck to move them.
 - The module does not change model colors. The selected model has a thicker outline in the slice views.
 - **Remove** asks for confirmation and does not delete the original file.
+- **Eyes in the list:** each model has three eyes, clicked to show or hide it:
+  - **3D:** the model in the 3D view;
+  - **Slices:** its outline in the slice views;
+  - **Margin:** a **safety margin of 0.75 mm**, drawn in the slice views as a transparent orange band around the model. The distance is measured in 3D, so it also holds near the tip and the head.
+- **Create mini-implant...** generates a mini-implant with its own design (estimated shape, not a commercial product) from the thread length (4–20 mm), transmucosal height (0–6 mm) and diameter (1.2–2.5 mm). It appears in the list as, for example, `Ø1.5 × L8 × T2` (diameter × thread length × transmucosal) and starts in the middle of the axial slice. The head has a hexagon and a rectangular slot with rounded corners that fits a 0.019 × 0.025" wire.
+- **Change size...** changes the measurements of a created mini-implant. It stays in the same place and at the same angle: the point where the thread meets the transmucosal part does not move.
 
 ## Moving
 
@@ -42,8 +48,9 @@ Manually:
 | Handle | What it does |
 | --- | --- |
 | Rings | Rotate the model in each of the three planes |
-| Larger arrow | Moves the model |
-| Smaller arrow | Moves only the lines (the rotation center) |
+| Arrows | Move the model along the axis |
+| Shift + arrow | Moves only the lines (the rotation center) |
+| The model itself | Drag to move it in the screen plane |
 
 One axis (blue) follows the long axis of the model.
 
@@ -51,21 +58,21 @@ One axis (blue) follows the long axis of the model.
 
 | Handle | What it does |
 | --- | --- |
-| Center point | Drag to move the model in the slice plane |
+| Center point or the model itself | Drag to move the model in the slice plane |
 | Blue circle | Drag to rotate the model in the slice plane |
 | Shift + click | Brings the model to the clicked point without changing its angle; the rotation center lands on the point |
 
 ### Any view
 
 - **Option** (Mac) or **Alt** (Windows) makes the movement slower.
-- Clicking another unlocked model selects it.
+- Clicking and dragging another unlocked model selects and moves it at once. In 3D, clicking a locked model in front (such as the maxilla) still rotates the camera.
 - Turning **Adjust** off prevents any movement.
 
 ## Slices, measurements and planning
 
-- **Slices:** show or hide the models in the slice views; choose whether the slices follow the model, align to its long axis or stay still.
+- **Slices:** choose whether the slices follow the model, align to its long axis or stay still.
 - **Measurements:** click two points to measure a distance.
-- **Save planning:** saves the models, positions, names and locks in a folder, without the CT scan. The dialog suggests a subfolder of the CT scan folder with date and time (for example `Planning 2026-11-21 14h30`); if that is not possible, it opens in the last folder used.
+- **Save planning:** saves the models, positions, names, locks and margins in a folder, without the CT scan. The dialog suggests a subfolder of the CT scan folder with date and time (for example `Planning 2026-11-21 14h30`); if that is not possible, it opens in the last folder used.
 - **Resume:** open the CT scan and drag the `planning.mrml` file from the folder into Slicer.
 
 ## Language

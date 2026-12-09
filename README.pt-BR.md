@@ -30,6 +30,12 @@ Neste computador, o módulo é carregado pelo arquivo `~/.slicerrc.py`, que o Sl
 - **Travado:** objeto travado não mostra controles e não se move. Os que entram na cena sem passar pelo botão **Adicionar STL...** (Add Data, arrastados do Finder ou que já estavam lá) chegam travados; desmarque para mover.
 - O módulo não muda a cor dos objetos. O selecionado tem o contorno mais grosso nos cortes.
 - **Remover** pede confirmação e não apaga o arquivo original.
+- **Olhos da lista:** cada objeto tem três olhos; clique para mostrar ou esconder:
+  - **3D:** o objeto na vista 3D;
+  - **Cortes:** o contorno dele nos cortes;
+  - **Margem:** uma **margem de segurança de 0,75 mm**, desenhada nos cortes como uma faixa laranja transparente em volta do objeto. A distância é medida em 3D, então vale também perto da ponta e da cabeça.
+- **Criar mini-implante...** gera um mini-implante de desenho próprio (formato estimado, não é produto comercial) a partir do comprimento da rosca (4–20 mm), da altura do transmucoso (0–6 mm) e do diâmetro (1,2–2,5 mm). Na lista aparece, por exemplo, como `Ø1,5 × C8 × T2` (diâmetro × comprimento da rosca × transmucoso) e entra no meio do corte axial. A cabeça tem sextavado e fenda retangular de cantos arredondados, onde cabe fio 0,019 × 0,025".
+- **Mudar medidas...** troca as medidas de um mini-implante criado. Ele fica no mesmo lugar e na mesma inclinação: o ponto onde a rosca encontra o transmucoso não sai do lugar.
 
 ## Mover
 
@@ -38,8 +44,9 @@ Neste computador, o módulo é carregado pelo arquivo `~/.slicerrc.py`, que o Sl
 | Controle | O que faz |
 | --- | --- |
 | Círculos | Giram o objeto em cada um dos três planos |
-| Seta maior | Move o objeto |
-| Seta menor | Move só as linhas (o centro do giro) |
+| Setas | Movem o objeto ao longo do eixo |
+| Shift + seta | Move só as linhas (o centro do giro) |
+| O próprio objeto | Arrastar move no plano da tela |
 
 Um dos eixos (azul) segue o longo eixo do objeto.
 
@@ -47,21 +54,21 @@ Um dos eixos (azul) segue o longo eixo do objeto.
 
 | Controle | O que faz |
 | --- | --- |
-| Ponto central | Arrastar move o objeto no plano do corte |
+| Ponto central ou o próprio objeto | Arrastar move o objeto no plano do corte |
 | Círculo azul | Arrastar gira o objeto no plano do corte |
 | Shift + clique | Leva o objeto até o ponto clicado, sem mudar a angulação; o centro do giro cai no ponto |
 
 ### Em qualquer vista
 
 - **Option** (Mac) ou **Alt** (Windows) deixa o movimento mais lento.
-- Clicar em outro objeto destravado o seleciona.
+- Clicar e arrastar outro objeto destravado o seleciona e move de uma vez. No 3D, clicar num objeto travado que está na frente (como a maxila) continua girando a câmera.
 - O botão **Ajustar** desligado impede qualquer movimento.
 
 ## Cortes, medidas e planejamento
 
-- **Cortes:** mostrar ou ocultar os objetos nos cortes; escolher se os cortes acompanham o objeto, alinham ao longo eixo ou ficam parados.
+- **Cortes:** escolher se os cortes acompanham o objeto, alinham ao longo eixo ou ficam parados.
 - **Medidas:** clique em dois pontos para medir uma distância.
-- **Salvar planejamento:** grava os objetos, as posições, os nomes e as travas em uma pasta, sem a tomografia. A janela sugere uma subpasta da tomografia com data e hora (por exemplo `Planejamento 2026-11-21 14h30`); se não for possível, abre na última pasta usada.
+- **Salvar planejamento:** grava os objetos, as posições, os nomes, as travas e as margens em uma pasta, sem a tomografia. A janela sugere uma subpasta da tomografia com data e hora (por exemplo `Planejamento 2026-11-21 14h30`); se não for possível, abre na última pasta usada.
 - **Retomar:** abra a tomografia e arraste o arquivo `planejamento.mrml` da pasta para o Slicer.
 
 ## Testes
