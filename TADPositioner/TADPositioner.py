@@ -148,6 +148,8 @@ class TADPositioner(ScriptedLoadableModule):
             "(a transparent band 0.75 mm around it in the slices).<br>"
             "<b>Create mini-implant:</b> generates a mini-implant with its own design from the chosen "
             "thread length, transmucosal height and diameter.<br>"
+            "<b>CT scan in 3D:</b> shows the CT scan in the 3D view, with the same Preset and Shift "
+            "as the Volume Rendering module.<br>"
             "<b>Option (Mac) or Alt (Windows)</b> makes the movement slower.<br>"
             "<b>Planning:</b> to resume, open the CT scan and drag the {file} file "
             "from the saved folder into Slicer."
@@ -452,6 +454,7 @@ def isAutomaticName(name, size):
 SAFETY_MARGIN = 0.75  # mm em volta do objeto, nos cortes
 COLOR_MARGIN = (1.00, 0.60, 0.10)
 MARGIN_OPACITY = 0.35
+VOLUME_RENDERING_PRESET = "CT-Bone"  # usado só quando a tomografia ainda não tem renderização 3D
 
 
 def offsetSurface(polyData, distance, maximumSamples=2.5e6):
@@ -973,6 +976,61 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         self.originalVisibility2D = {}
         for view in self.views2D.values():
             self._updateOverlay(view)
+
+    # ------------------------------------------------------------------ tomografia no 3D
+
+    @staticmethod
+    def currentVolume():
+        """Tomografia aberta no corte axial (ou a primeira da cena)."""
+        layoutManager = slicer.app.layoutManager()
+        if layoutManager is not None and layoutManager.sliceWidget("Red") is not None:
+            volumeId = layoutManager.sliceWidget("Red").mrmlSliceCompositeNode().GetBackgroundVolumeID()
+            volume = slicer.mrmlScene.GetNodeByID(volumeId) if volumeId else None
+            if volume is not None and volume.IsA("vtkMRMLScalarVolumeNode"):
+                return volume
+        return slicer.mrmlScene.GetFirstNodeByClass("vtkMRMLScalarVolumeNode")
+
+    @staticmethod
+    def volumeRenderingNode(volume, create=False):
+        """Nó de exibição da renderização 3D da tomografia; cria com o preset de osso se pedido."""
+        if volume is None:
+            return None
+        logic = slicer.modules.volumerendering.logic()
+        displayNode = logic.GetFirstVolumeRenderingDisplayNode(volume)
+        if displayNode is None and create:
+            displayNode = logic.CreateDefaultVolumeRenderingNodes(volume)
+            preset = logic.GetPresetByName(VOLUME_RENDERING_PRESET)
+            if preset is not None:
+                displayNode.GetVolumePropertyNode().Copy(preset)
+        return displayNode
+
+    @staticmethod
+    def shiftVolumeRendering(propertyNode, offset, keepEnds=False):
+        """Desloca as curvas de opacidade e cor, como a barra Shift do módulo Volume Rendering."""
+        if propertyNode is None or not offset:
+            return
+        volumeProperty = propertyNode.GetVolumeProperty()
+        for function, size in ((volumeProperty.GetScalarOpacity(), 4), (volumeProperty.GetRGBTransferFunction(), 6)):
+            count = function.GetSize()
+            nodes = []
+            for index in range(count):
+                node = [0.0] * size
+                function.GetNodeValue(index, node)
+                if not (keepEnds and index in (0, count - 1)):
+                    node[0] += offset
+                nodes.append(node)
+            function.RemoveAllPoints()
+            for node in nodes:
+                if size == 4:
+                    function.AddPoint(*node)
+                else:
+                    function.AddRGBPoint(*node)
+
+    def setVolumeRenderingVisible(self, visible):
+        displayNode = self.volumeRenderingNode(self.currentVolume(), create=visible)
+        if displayNode is not None:
+            displayNode.SetVisibility(bool(visible))
+        return displayNode
 
     # ------------------------------------------------------------------ planejamento
 
@@ -1877,6 +1935,7 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._buildObjectsSection()
         self._buildAdjustSection()
         self._buildSlicesSection()
+        self._buildVolumeRenderingSection()
         self._buildMeasureSection()
         self._buildPlanningSection()
         self.layout.addStretch(1)
@@ -2005,6 +2064,48 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.slicesModeCombo.currentIndexChanged.connect(self._onSlicesMode)
         form.addRow(_("Slice views should:"), self.slicesModeCombo)
         layout.addLayout(form)
+
+    def _buildVolumeRenderingSection(self):
+        section, layout = self._section(_("CT scan in 3D"))
+        self.layout.addWidget(section)
+
+        self.volumeRenderingCheck = qt.QCheckBox(_("Show the CT scan in the 3D view"))
+        self.volumeRenderingCheck.toolTip = _(
+            "Same as the Volume Rendering module. Shift makes the bone more or less visible."
+        )
+        self.volumeRenderingCheck.toggled.connect(self._onVolumeRenderingToggled)
+        layout.addWidget(self.volumeRenderingCheck)
+
+        # A mesma barra do módulo Volume Rendering (Preset + Shift).
+        self.presetWidget = slicer.qSlicerVolumeRenderingPresetComboBox()
+        self.presetWidget.setMRMLScene(slicer.modules.volumerendering.logic().GetPresetsScene())
+        self.presetWidget.connect("presetOffsetChanged(double,double,bool)", self._onPresetOffset)
+        layout.addWidget(self.presetWidget)
+
+    def _refreshVolumeRendering(self):
+        volume = self.logic.currentVolume()
+        displayNode = self.logic.volumeRenderingNode(volume)
+        wasBlocked = self.volumeRenderingCheck.blockSignals(True)
+        self.volumeRenderingCheck.checked = displayNode is not None and bool(displayNode.GetVisibility())
+        self.volumeRenderingCheck.blockSignals(wasBlocked)
+        self.volumeRenderingCheck.enabled = volume is not None
+        propertyNode = displayNode.GetVolumePropertyNode() if displayNode is not None else None
+        if self.presetWidget.mrmlVolumePropertyNode() is not propertyNode:
+            self.presetWidget.setMRMLVolumePropertyNode(propertyNode)
+        self.presetWidget.enabled = propertyNode is not None and self.volumeRenderingCheck.checked
+
+    def _onPresetOffset(self, offset, _yOffset, keepEnds):
+        self.logic.shiftVolumeRendering(self.presetWidget.mrmlVolumePropertyNode(), offset, keepEnds)
+
+    def _onVolumeRenderingToggled(self, checked):
+        isNew = checked and self.logic.volumeRenderingNode(self.logic.currentVolume()) is None
+        self.logic.setVolumeRenderingVisible(checked)
+        self._refreshVolumeRendering()
+        if isNew:
+            # Mostra na caixa o preset que acabou de ser aplicado.
+            preset = slicer.modules.volumerendering.logic().GetPresetByName(VOLUME_RENDERING_PRESET)
+            if preset is not None:
+                self.presetWidget.setCurrentNode(preset)
 
     def _buildMeasureSection(self):
         section, layout = self._section(_("Measurements"))
@@ -2366,6 +2467,7 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             return
         self.logic.syncWithScene()
         self._refreshPanel()
+        self._refreshVolumeRendering()
         if self.measurements:
             self._refreshMeasurements()
 
@@ -2376,6 +2478,7 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.measurementCounter = 0
         self.measureList.clear()
         self._refreshPanel()
+        self.presetWidget.setMRMLVolumePropertyNode(None)
 
 
 class TADPositionerTest(ScriptedLoadableModuleTest):
@@ -2515,6 +2618,7 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
             self.testBodyDrag3D,
             self.testCreateMiniImplant,
             self.testResizeMiniImplant,
+            self.testVolumeRendering,
         ):
             self.setUp()
             self.delayDisplay(test.__name__, 1)
@@ -3224,3 +3328,45 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         self.assertFalse(self.widget.resizeButton.enabled)
         self.assertFalse(self.logic.resizeMiniImplant(other, 8.0, 2.0, 1.5, voxel=0.05))
 
+    def testVolumeRendering(self):
+        widget = self.widget
+        self.assertIsNone(self.logic.volumeRenderingNode(self.volume), "sem renderização até a pessoa ligar")
+        self.assertFalse(widget.volumeRenderingCheck.checked)
+        self.assertFalse(widget.presetWidget.enabled)
+
+        widget.volumeRenderingCheck.checked = True
+        displayNode = self.logic.volumeRenderingNode(self.volume)
+        self.assertIsNotNone(displayNode)
+        self.assertTrue(displayNode.GetVisibility())
+        propertyNode = displayNode.GetVolumePropertyNode()
+        self.assertIs(widget.presetWidget.mrmlVolumePropertyNode(), propertyNode)
+        self.assertTrue(widget.presetWidget.enabled)
+
+        def firstPoint():
+            node = [0.0] * 4
+            propertyNode.GetVolumeProperty().GetScalarOpacity().GetNodeValue(1, node)
+            return node[0]
+
+        before = firstPoint()
+        slider = widget.presetWidget.findChild(ctk.ctkDoubleSlider, "PresetOffsetSlider")
+        self.assertIsNotNone(slider)
+        slider.value = slider.value + 0.25 * (slider.maximum - slider.minimum)
+        slicer.app.processEvents()
+        self.assertGreater(firstPoint(), before + 1.0, "a barra Shift desloca a curva")
+        self.assertEqual(widget.presetWidget.currentNode().GetName(), VOLUME_RENDERING_PRESET)
+
+        other = slicer.modules.volumerendering.logic().GetPresetByName("CT-AAA")
+        widget.presetWidget.setCurrentNode(other)
+        slicer.app.processEvents()
+        node = [0.0] * 4
+        other.GetVolumeProperty().GetScalarOpacity().GetNodeValue(1, node)
+        self.assertAlmostEqual(firstPoint(), node[0], delta=1e-3, msg="trocar o preset aplica as curvas dele")
+
+        widget.volumeRenderingCheck.checked = False
+        self.assertFalse(displayNode.GetVisibility())
+        self.assertFalse(widget.presetWidget.enabled)
+
+        # Ligado pelo módulo Volume Rendering: o painel acompanha ao voltar ao módulo.
+        displayNode.SetVisibility(True)
+        widget.enter()
+        self.assertTrue(widget.volumeRenderingCheck.checked)
