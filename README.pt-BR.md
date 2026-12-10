@@ -36,6 +36,7 @@ Neste computador, o módulo é carregado pelo arquivo `~/.slicerrc.py`, que o Sl
   - **Margem:** uma **margem de segurança de 0,75 mm**, desenhada nos cortes como uma faixa laranja transparente em volta do objeto. A distância é medida em 3D, então vale também perto da ponta e da cabeça.
 - **Criar mini-implante...** gera um mini-implante de desenho próprio (formato estimado, não é produto comercial) a partir do comprimento da rosca (4–20 mm), da altura do transmucoso (0–6 mm) e do diâmetro (1,2–2,5 mm). Na lista aparece, por exemplo, como `Ø1,5 × C8 × T2` (diâmetro × comprimento da rosca × transmucoso) e entra no meio do corte axial. A cabeça tem sextavado e fenda retangular de cantos arredondados, onde cabe fio 0,019 × 0,025".
 - **Mudar medidas...** troca as medidas de um mini-implante criado. Ele fica no mesmo lugar e na mesma inclinação: o ponto onde a rosca encontra o transmucoso não sai do lugar.
+- **Tomografia no 3D** mostra a tomografia na vista 3D, com a mesma barra **Preset** e **Shift** do módulo Volume Rendering (o Shift deixa o osso mais ou menos visível), sem precisar trocar de módulo. Na primeira vez usa o preset CT-Bone.
 
 ## Mover
 

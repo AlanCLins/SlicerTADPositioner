@@ -40,6 +40,7 @@ Manually:
   - **Margin:** a **safety margin of 0.75 mm**, drawn in the slice views as a transparent orange band around the model. The distance is measured in 3D, so it also holds near the tip and the head.
 - **Create mini-implant...** generates a mini-implant with its own design (estimated shape, not a commercial product) from the thread length (4–20 mm), transmucosal height (0–6 mm) and diameter (1.2–2.5 mm). It appears in the list as, for example, `Ø1.5 × L8 × T2` (diameter × thread length × transmucosal) and starts in the middle of the axial slice. The head has a hexagon and a rectangular slot with rounded corners that fits a 0.019 × 0.025" wire.
 - **Change size...** changes the measurements of a created mini-implant. It stays in the same place and at the same angle: the point where the thread meets the transmucosal part does not move.
+- **CT scan in 3D** shows the CT scan in the 3D view, with the same **Preset** and **Shift** bar as the Volume Rendering module (Shift makes the bone more or less visible), so there is no need to switch modules. The first time, it uses the CT-Bone preset.
 
 ## Moving
 
