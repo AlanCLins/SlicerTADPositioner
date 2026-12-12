@@ -1,6 +1,9 @@
 """TAD Positioner: positions mini-implants (TADs) and other 3D models (STL, PLY, OBJ) on CT scans in 3D Slicer."""
 
+import contextlib
 import datetime
+import functools
+import itertools
 import math
 import os
 import re
@@ -24,6 +27,7 @@ from slicer.util import VTKObservationMixin
 ATTR_LOCKED = "MiniImplantes.Travado"
 ATTR_FILE = "MiniImplantes.Arquivo"
 ATTR_PIVOT = "MiniImplantes.Pivo"
+ATTR_GRID = "MiniImplantes.Grade"  # eixos da grade (3 x 3, coordenadas do modelo), se girada com Shift
 ATTR_TRANSFORM = "MiniImplantes.Transformacao"
 ATTR_MARGIN = "MiniImplantes.Margem"
 ATTR_CUSTOM = "MiniImplantes.SobMedida"  # "rosca transmucoso diâmetro" (mm) do mini-implante gerado
@@ -36,9 +40,25 @@ COLOR_ACTIVE_2D = (0.90, 0.13, 0.13)
 COLOR_OTHERS_2D = (0.55, 0.80, 1.00)
 COLOR_HIGHLIGHT = (1.00, 1.00, 1.00)
 COLOR_RING_2D = (0.20, 0.55, 1.00)
+
+# Cores dos mini-implantes, na ordem em que são dadas aos novos (nenhuma parecida com o osso).
+MINI_IMPLANT_COLORS = (
+    ("Gray", (0.80, 0.82, 0.86)),
+    ("Cyan", (0.00, 0.78, 0.86)),
+    ("Orange", (1.00, 0.55, 0.10)),
+    ("Purple", (0.58, 0.35, 0.86)),
+    ("Pink", (1.00, 0.45, 0.72)),
+    ("Green", (0.25, 0.76, 0.30)),
+    ("Blue", (0.20, 0.42, 0.95)),
+    ("Red", (0.88, 0.18, 0.18)),
+    ("Navy", (0.14, 0.22, 0.55)),
+    ("Mint", (0.50, 0.92, 0.75)),
+)
+COLOR_MENU_COLUMNS = 5
 AXIS_COLORS = ((1.00, 0.80, 0.10), (0.20, 0.85, 0.30), (0.20, 0.50, 1.00))  # X, Y, longo eixo
 
 SLOW_FACTOR = 0.2
+HISTORY_LIMIT = 100  # passos que dá para desfazer
 ACTIVE_CONTOUR_EXTRA = 2  # espessura a mais do contorno do objeto selecionado nos cortes
 
 SLICES_FOLLOW = "follow"
@@ -51,6 +71,9 @@ RING_RADIUS = 0.75 * HANDLE_SCALE
 MOVE_ARROW_POSITION = 1.20 * HANDLE_SCALE
 AXIS_LINE_LENGTH = 1.35 * HANDLE_SCALE
 SLICE_RING_RADIUS = 0.75  # círculo azul dos cortes
+
+# Até este tamanho (mm) é peça pequena, como um mini-implante; acima (maxila, mandíbula, guia) entra travado.
+SMALL_MAXIMUM_SIZE = 30.0
 
 TRANSLATIONS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Resources", "Translations")
 _translator = None
@@ -138,9 +161,10 @@ class TADPositioner(ScriptedLoadableModule):
         self.parent.helpText = _(
             "Positions mini-implants (TADs) and other 3D models (STL, PLY, OBJ) on the CT scan.<br><br>"
             "<b>List:</b> shows all models in the scene; the selected one is the one that moves. "
-            "Locked models do not move. Models that were already in the scene arrive locked.<br>"
+            "Locked models do not move. Models that were already in the scene and large ones "
+            "(over 30 mm, such as dental arches) arrive locked.<br>"
             "<b>In the 3D view:</b> the rings rotate; the arrows at the ends of the axes move the model; "
-            "Shift + arrow moves only the lines (the rotation center). "
+            "Shift + arrow or ring moves only the lines, without moving the model. "
             "Dragging the model itself moves it in the screen plane.<br>"
             "<b>In the slice views:</b> drag the center point or the model itself to move in the plane, "
             "drag the blue circle to rotate and use Shift + click to bring the model to the clicked point.<br>"
@@ -151,6 +175,7 @@ class TADPositioner(ScriptedLoadableModule):
             "<b>CT scan in 3D:</b> shows the CT scan in the 3D view, with the same Preset and Shift "
             "as the Volume Rendering module.<br>"
             "<b>Option (Mac) or Alt (Windows)</b> makes the movement slower.<br>"
+            "<b>Cmd + Z (Mac) or Ctrl + Z (Windows)</b> undoes what was done in this module; with Shift, it redoes.<br>"
             "<b>Planning:</b> to resume, open the CT scan and drag the {file} file "
             "from the saved folder into Slicer."
         ).format(file=planningFileName())
@@ -407,6 +432,7 @@ def makeMiniImplant(length, transmucosal, diameter, voxel=GENERATOR_VOXEL, targe
     surface.SetInputData(image)
     surface.SetValue(0, 0.0)
     surface.ComputeNormalsOff()
+    surface.ComputeScalarsOff()  # senão o Slicer colore o modelo por um valor interno
     smooth = vtk.vtkWindowedSincPolyDataFilter()
     smooth.SetInputConnection(surface.GetOutputPort())
     smooth.SetNumberOfIterations(12)
@@ -499,6 +525,12 @@ def isSceneObject(node):
     return polyData is not None and polyData.GetNumberOfPoints() > 0
 
 
+def isLargeModel(polyData):
+    """Maxila, mandíbula, guia: peça grande, que não deve sair do lugar sem querer."""
+    bounds = np.array(polyData.GetBounds()).reshape(3, 2)
+    return bool((bounds[:, 1] - bounds[:, 0]).max() > SMALL_MAXIMUM_SIZE)
+
+
 class SceneObject:
     """Um objeto da cena (modelo) que o módulo pode mover.
 
@@ -506,13 +538,17 @@ class SceneObject:
     Se o modelo já estava sob outra transformação, ela é mantida acima da do módulo.
     """
 
-    def __init__(self, modelNode):
+    _identifiers = itertools.count(1)
+
+    def __init__(self, modelNode, identifier=None):
         self.modelNode = modelNode
+        self.identifier = identifier or next(self._identifiers)  # o mesmo se for apagado e voltar com o desfazer
         self._geometry = None
         self._pivot = None
         self._obbTree = None
         self._distance = None
         self._margin = None
+        self._grid = None
 
     # -------------------------------------------------- estado salvo no próprio nó
 
@@ -539,14 +575,19 @@ class SceneObject:
     def _ensureGeometry(self):
         if self._geometry is None:
             self._geometry = analyzeGeometry(self.modelNode.GetPolyData())
-            stored = self.modelNode.GetAttribute(ATTR_PIVOT)
-            try:
-                self._pivot = np.array([float(value) for value in stored.split()]) if stored else None
-            except ValueError:
-                self._pivot = None
-            if self._pivot is None or self._pivot.shape != (3,):
-                self._pivot = self._geometry[0].copy()
+            self._readPivot()
         return self._geometry
+
+    def _readPivot(self):
+        if self._geometry is None:
+            return  # lido junto com a geometria
+        stored = self.modelNode.GetAttribute(ATTR_PIVOT)
+        try:
+            self._pivot = np.array([float(value) for value in stored.split()]) if stored else None
+        except ValueError:
+            self._pivot = None
+        if self._pivot is None or self._pivot.shape != (3,):
+            self._pivot = self._geometry[0].copy()
 
     @property
     def center(self):
@@ -574,6 +615,39 @@ class SceneObject:
         self._ensureGeometry()
         self._pivot = np.asarray(value, dtype=float).copy()
         self.modelNode.SetAttribute(ATTR_PIVOT, " ".join(f"{v:.6f}" for v in self._pivot))
+
+    # -------------------------------------------------- grade (linhas, setas e círculos do 3D)
+
+    @property
+    def gridAxes(self):
+        """Eixos da grade em coordenadas do modelo: os do objeto, ou os girados com Shift + círculo."""
+        if self._grid is None:
+            stored = self.modelNode.GetAttribute(ATTR_GRID)
+            try:
+                values = np.array([float(value) for value in stored.split()]) if stored else np.zeros(0)
+            except ValueError:
+                values = np.zeros(0)
+            self._grid = values.reshape(3, 3) if values.size == 9 else False
+        return self.axes if self._grid is False else self._grid
+
+    def rotateGrid(self, axis, angle):
+        """Gira só a grade em torno do centro do giro; o objeto não se move."""
+        linear = self.matrix()[:3, :3]
+        turned = np.linalg.inv(linear) @ rotationMatrix(axis, angle)[:3, :3] @ linear @ self.gridAxes
+        u, _s, vt = np.linalg.svd(turned)  # mantém os eixos perpendiculares após muitos passos
+        self._grid = u @ vt
+        self.modelNode.SetAttribute(ATTR_GRID, " ".join(f"{value:.9f}" for value in self._grid.ravel()))
+
+    def gridMoved(self):
+        """A grade está fora do lugar (centro ou inclinação diferentes dos do objeto)?"""
+        return not (
+            np.allclose(self.pivot, self.center, atol=1e-4) and np.allclose(self.gridAxes, self.axes, atol=1e-5)
+        )
+
+    def resetGrid(self):
+        self.pivot = self.center
+        self.modelNode.RemoveAttribute(ATTR_GRID)
+        self._grid = None
 
     # -------------------------------------------------- posição
 
@@ -604,10 +678,10 @@ class SceneObject:
         outer = matrixToWorld(own.GetParentTransformNode())
         own.SetMatrixTransformToParent(slicer.util.vtkMatrixFromArray(np.linalg.inv(outer) @ matrix))
 
-    def frameMatrix(self):
-        """Referencial dos controles (eixos + centro do giro) em coordenadas do exame."""
+    def frameMatrix(self, grid=False):
+        """Eixos do objeto (ou da grade) + centro do giro, em coordenadas do exame."""
         frame = np.eye(4)
-        frame[:3, :3] = self.axes
+        frame[:3, :3] = self.gridAxes if grid else self.axes
         frame[:3, 3] = self.pivot
         return self.matrix() @ frame
 
@@ -627,6 +701,74 @@ class SceneObject:
 
     def setPivotWorld(self, point):
         self.pivot = transformPoint(np.linalg.inv(self.matrix()), point)
+
+    # -------------------------------------------------- estado para desfazer e refazer
+
+    def state(self):
+        """O que os passos do histórico guardam. As superfícies vão por referência: o módulo nunca as edita."""
+        own = self.ownTransform()
+        local = vtk.vtkMatrix4x4()
+        if own is not None:
+            own.GetMatrixTransformToParent(local)
+        return {
+            "surface": self.modelNode.GetPolyData(),
+            "name": self.name,
+            "size": self.modelNode.GetAttribute(ATTR_CUSTOM),
+            "position": slicer.util.arrayFromVTKMatrix(local),
+            "pivot": self.modelNode.GetAttribute(ATTR_PIVOT),
+            "grid": self.modelNode.GetAttribute(ATTR_GRID),
+            "locked": self.locked,
+            "color": self.color(),
+            "margin": self._margin,
+        }
+
+    @staticmethod
+    def changedKeys(before, after):
+        """Campos que mudaram entre dois estados (a margem calculada não conta como mudança)."""
+        changed = []
+        for key, value in before.items():
+            if key == "margin":
+                continue
+            if key == "surface":
+                same = value is after[key]
+            elif key == "position":
+                same = np.allclose(value, after[key], rtol=0.0, atol=1e-9)
+            else:
+                same = value == after[key]
+            if not same:
+                changed.append(key)
+        return changed
+
+    def restore(self, state, keys):
+        def setAttribute(name, value):
+            if value is None:
+                self.modelNode.RemoveAttribute(name)
+            else:
+                self.modelNode.SetAttribute(name, value)
+
+        if "surface" in keys:
+            self.replaceSurface(state["surface"])
+            self._margin = state["margin"]
+        if "name" in keys:
+            self.modelNode.SetName(state["name"])
+        if "size" in keys:
+            setAttribute(ATTR_CUSTOM, state["size"])
+        if "position" in keys:
+            self._ensureOwnTransform().SetMatrixTransformToParent(slicer.util.vtkMatrixFromArray(state["position"]))
+        if "pivot" in keys:
+            setAttribute(ATTR_PIVOT, state["pivot"])
+            self._readPivot()
+        if "grid" in keys:
+            setAttribute(ATTR_GRID, state["grid"])
+            self._grid = None
+        if "locked" in keys:
+            self.setLocked(state["locked"])
+        if "color" in keys and state["color"] is not None and self.modelNode.GetDisplayNode() is not None:
+            self.modelNode.GetDisplayNode().SetColor(state["color"])
+
+    def color(self):
+        display = self.modelNode.GetDisplayNode()
+        return tuple(round(value, 6) for value in display.GetColor()) if display is not None else None
 
     # -------------------------------------------------- seleção pelo mouse
 
@@ -751,6 +893,17 @@ def devicePixelRatio(view):
     return max(1.0, view.renderWindow().GetSize()[0] / float(width))
 
 
+def undoable(method):
+    """A chamada inteira vira um passo do histórico de desfazer."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self.step():
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class TADPositionerLogic(ScriptedLoadableModuleLogic):
     """Mantém os objetos da cena e trata a interação com o mouse nas vistas."""
 
@@ -760,8 +913,14 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         self.active = None
         self.adjustEnabled = True
         self.showInSlices = True
-        self.slicesMode = SLICES_FOLLOW
+        self.slicesMode = SLICES_STILL
         self.onActiveChanged = None
+        self.onGridChanged = None
+        self.onHistoryChanged = None
+        self.undoSteps = []
+        self.redoSteps = []
+        self._stepDepth = 0
+        self._dragBefore = None
         self.views3D = {}
         self.views2D = {}
         self.handleNodes = {}
@@ -793,8 +952,152 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             number += 1
         return f"{base} ({number})"
 
-    def _register(self, modelNode, locked, showContour=False):
-        sceneObject = SceneObject(modelNode)
+    # ------------------------------------------------------------------ desfazer e refazer
+    #
+    # Cada passo guarda, por objeto, o estado antes e depois (None = não existia). Só os campos que
+    # mudaram naquele passo são devolvidos: o que foi feito fora do módulo não é tocado.
+
+    def _states(self):
+        return {sceneObject.identifier: sceneObject.state() for sceneObject in self.objects}
+
+    @contextlib.contextmanager
+    def step(self):
+        """Tudo o que muda dentro do bloco vira um único passo do histórico."""
+        before = self._states() if self._stepDepth == 0 else None
+        self._stepDepth += 1
+        try:
+            yield
+        finally:
+            self._stepDepth -= 1
+            if before is not None:
+                self._record(before)
+
+    def _record(self, before, removed=None):
+        after = self._states()
+        changes = dict(removed or {})
+        for identifier, state in after.items():
+            if identifier not in before:
+                changes[identifier] = (None, state)
+            elif SceneObject.changedKeys(before[identifier], state):
+                changes[identifier] = (before[identifier], state)
+        if changes:
+            self.undoSteps = (self.undoSteps + [changes])[-HISTORY_LIMIT:]
+            self.redoSteps = []
+            self._historyChanged()
+
+    def _historyChanged(self):
+        if self.onHistoryChanged:
+            self.onHistoryChanged()
+
+    def clearHistory(self):
+        self.undoSteps, self.redoSteps, self._dragBefore = [], [], None
+        self._historyChanged()
+
+    def _dropFromHistory(self, identifier):
+        """O objeto foi apagado fora do módulo: os passos dele deixam de valer."""
+        for steps in (self.undoSteps, self.redoSteps):
+            for changes in steps:
+                changes.pop(identifier, None)
+            steps[:] = [changes for changes in steps if changes]
+        self._historyChanged()
+
+    def _beginDrag(self, drag):
+        self._dragBefore = self._states()
+        self.drag = drag
+
+    def _endDrag(self):
+        """Um arraste inteiro é um passo só."""
+        self.drag = None
+        before, self._dragBefore = self._dragBefore, None
+        if before is not None and self._stepDepth == 0:
+            self._record(before)
+
+    def undo(self):
+        return self._travel(self.undoSteps, self.redoSteps, 0)
+
+    def redo(self):
+        return self._travel(self.redoSteps, self.undoSteps, 1)
+
+    def _travel(self, source, destination, side):
+        if self.drag is not None or not source:
+            return False
+        changes = source.pop()
+        touched = None
+        moved = False
+        for identifier, change in list(changes.items()):
+            target, current = change[side], change[1 - side]
+            sceneObject = next((item for item in self.objects if item.identifier == identifier), None)
+            if target is None:
+                if sceneObject is not None:
+                    # Guarda o objeto completo para que o caminho de volta o recrie igual.
+                    full = self._fullState(sceneObject)
+                    changes[identifier] = (None, full) if side == 0 else (full, None)
+                    self._delete(sceneObject)
+            elif current is None:
+                if sceneObject is None:
+                    touched = self._recreate(identifier, target)
+            elif sceneObject is not None:
+                sceneObject.restore(target, SceneObject.changedKeys(current, target))
+                touched, moved = sceneObject, True
+        destination.append(changes)
+        if touched is None and self.active is None:  # o selecionado sumiu: passa para outro destravado
+            touched = next((item for item in reversed(self.objects) if item.movable()), None)
+        if touched is not None:
+            self.active = touched
+        self._refreshAll()
+        if moved:
+            self._afterMove()
+        if self.onActiveChanged:
+            self.onActiveChanged(self.active)
+        self._historyChanged()
+        return True
+
+    def _fullState(self, sceneObject):
+        """Estado com tudo o que é preciso para recriar o objeto depois de apagado."""
+        state = sceneObject.state()
+        node = sceneObject.modelNode
+        own = sceneObject.ownTransform()
+        outer = own.GetParentTransformNode() if own is not None else node.GetParentTransformNode()
+        display = slicer.vtkMRMLModelDisplayNode()
+        original = node.GetDisplayNode()
+        if original is not None:
+            display.CopyContent(original)
+            key = id(node)
+            display.SetSliceIntersectionThickness(
+                self.originalContour.get(key, original.GetSliceIntersectionThickness())
+            )
+            display.SetVisibility2D(self.originalVisibility2D.get(key, original.GetVisibility2D()))
+        state.update(
+            display=display,
+            outer=outer,
+            file=node.GetAttribute(ATTR_FILE),
+            showMargin=node.GetAttribute(ATTR_MARGIN),
+            index=self.objects.index(sceneObject),
+        )
+        return state
+
+    def _recreate(self, identifier, state):
+        node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", state["name"])
+        node.SetAndObservePolyData(state["surface"])
+        for attribute, value in ((ATTR_FILE, state["file"]), (ATTR_MARGIN, state["showMargin"])):
+            if value is not None:
+                node.SetAttribute(attribute, value)
+        node.CreateDefaultDisplayNodes()
+        node.GetDisplayNode().CopyContent(state["display"])
+        if state["outer"] is not None and state["outer"].GetScene() is not None:
+            node.SetAndObserveTransformNodeID(state["outer"].GetID())
+        sceneObject = self._register(node, locked=state["locked"], identifier=identifier)
+        keys = ["size", "pivot", "grid"]
+        if not np.allclose(state["position"], np.eye(4), rtol=0.0, atol=1e-12):
+            keys.append("position")
+        sceneObject.restore(state, keys)
+        sceneObject._margin = state["margin"]
+        self.objects.remove(sceneObject)
+        self.objects.insert(min(state["index"], len(self.objects)), sceneObject)
+        return sceneObject
+
+    def _register(self, modelNode, locked, showContour=False, identifier=None):
+        sceneObject = SceneObject(modelNode, identifier)
         if modelNode.GetAttribute(ATTR_LOCKED) is None:
             sceneObject.setLocked(locked)
         if modelNode.GetDisplayNode() is None:
@@ -812,6 +1115,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         for sceneObject in list(self.objects):
             if sceneObject.modelNode.GetScene() is None:
                 self._forget(sceneObject)
+                self._dropFromHistory(sceneObject.identifier)
                 changed = True
         known = {id(sceneObject.modelNode) for sceneObject in self.objects}
         for modelNode in slicer.util.getNodesByClass("vtkMRMLModelNode"):
@@ -822,8 +1126,27 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             self._refreshAll()
         return changed
 
+    def nextColor(self):
+        """Primeira cor da paleta que nenhum objeto usa; com todas em uso, recomeça a sequência."""
+        used = [sceneObject.color() for sceneObject in self.objects]
+        for _name, color in MINI_IMPLANT_COLORS:
+            if not any(other is not None and np.allclose(other, color, atol=1e-3) for other in used):
+                return color
+        return MINI_IMPLANT_COLORS[len(self.objects) % len(MINI_IMPLANT_COLORS)][1]
+
+    @undoable
+    def setColor(self, sceneObject, color):
+        display = sceneObject.modelNode.GetDisplayNode()
+        if display is not None:
+            display.SetColor(tuple(float(value) for value in color[:3]))
+        self._refreshAll()
+
+    @undoable
     def addFromFiles(self, paths):
-        """Carrega arquivos na posição gravada neles. Devolve (objetos, erros)."""
+        """Carrega arquivos na posição gravada neles. Devolve (objetos, erros).
+
+        Objetos grandes (maxila, mandíbula, guias) entram travados, para não serem arrastados sem querer.
+        """
         added, errors = [], []
         for path in paths:
             try:
@@ -839,13 +1162,21 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
                 slicer.mrmlScene.RemoveNode(modelNode)
                 errors.append(f"{os.path.basename(path)}: " + _("The file does not contain a valid surface."))
                 continue
-            added.append(self._register(modelNode, locked=False, showContour=True))
+            large = isLargeModel(modelNode.GetPolyData())
+            if not large:  # mini-implante: ganha a próxima cor da paleta; maxila e mandíbula mantêm a sua
+                color = self.nextColor()
+                modelNode.GetDisplayNode().SetColor(color)
+            sceneObject = self._register(modelNode, locked=large, showContour=True)
+            added.append(sceneObject)
         if added:
             self.setActive(added[-1])
         return added, errors
 
+    @undoable
     def createMiniImplant(self, length, transmucosal, diameter, voxel=GENERATOR_VOXEL):
-        """Gera um mini-implante sob medida e o coloca no centro do corte axial, com a cabeça para cima."""
+        """Gera um mini-implante sob medida onde os três cortes se cruzam, com a cabeça para cima."""
+        crossing = self.slicesCrossing()  # antes de selecionar: os cortes podem seguir o objeto novo
+        color = self.nextColor()
         polyData = makeMiniImplant(length, transmucosal, diameter, voxel=voxel)
         modelNode = slicer.mrmlScene.AddNewNodeByClass(
             "vtkMRMLModelNode", self.uniqueName(miniImplantName(length, transmucosal, diameter))
@@ -853,12 +1184,15 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         modelNode.SetAndObservePolyData(polyData)
         modelNode.SetAttribute(ATTR_CUSTOM, f"{length:g} {transmucosal:g} {diameter:g}")
         modelNode.CreateDefaultDisplayNodes()
-        modelNode.GetDisplayNode().SetColor(0.80, 0.82, 0.86)
+        modelNode.GetDisplayNode().SetColor(color)
+        modelNode.GetDisplayNode().SetScalarVisibility(False)
         sceneObject = self._register(modelNode, locked=False, showContour=True)
+        if crossing is not None:
+            sceneObject.translate(crossing - sceneObject.pivotWorld())
         self.setActive(sceneObject)
-        self.bringToSliceCenter(sceneObject)
         return sceneObject
 
+    @undoable
     def resizeMiniImplant(self, sceneObject, length, transmucosal, diameter, voxel=GENERATOR_VOXEL):
         """Troca as medidas de um mini-implante gerado, mantendo a posição e a inclinação.
 
@@ -887,7 +1221,9 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         self._afterMove()
         return True
 
+    @undoable
     def duplicate(self, sceneObject):
+        color = self.nextColor() if not isLargeModel(sceneObject.modelNode.GetPolyData()) else None
         polyData = vtk.vtkPolyData()
         polyData.DeepCopy(sceneObject.modelNode.GetPolyData())
         modelNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", self.uniqueName(sceneObject.name))
@@ -896,7 +1232,9 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         original = sceneObject.modelNode.GetDisplayNode()
         if original is not None:
             modelNode.GetDisplayNode().CopyContent(original)
-        for attribute in (ATTR_FILE, ATTR_CUSTOM, ATTR_MARGIN):
+        if color is not None:  # a cópia ganha cor própria, para não ser confundida com o original
+            modelNode.GetDisplayNode().SetColor(color)
+        for attribute in (ATTR_FILE, ATTR_CUSTOM, ATTR_MARGIN, ATTR_GRID):
             value = sceneObject.modelNode.GetAttribute(attribute)
             if value:
                 modelNode.SetAttribute(attribute, value)
@@ -910,6 +1248,12 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         return copy
 
     def remove(self, sceneObject):
+        before = self._states()
+        full = self._fullState(sceneObject)
+        self._delete(sceneObject)
+        self._record(before, removed={sceneObject.identifier: (full, None)})
+
+    def _delete(self, sceneObject):
         own = sceneObject.ownTransform()
         self._forget(sceneObject)
         for node in (sceneObject.modelNode, own):
@@ -921,17 +1265,17 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         self.objects = [item for item in self.objects if item is not sceneObject]
         self.originalContour.pop(id(sceneObject.modelNode), None)
         self.originalVisibility2D.pop(id(sceneObject.modelNode), None)
-        if self.drag is not None:
-            self.drag = None
+        self.drag = self._dragBefore = None
         if self.active is sceneObject:
             self.active = None
             if self.onActiveChanged:
                 self.onActiveChanged(None)
 
+    @undoable
     def setLocked(self, sceneObject, locked):
-        sceneObject.setLocked(locked)
         if locked and self.drag is not None and sceneObject is self.active:
-            self.drag = None
+            self._endDrag()
+        sceneObject.setLocked(locked)
         if not locked:
             self._showContour(sceneObject)
         self._refreshAll()
@@ -947,6 +1291,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         else:
             display.SetVisibility2D(True)
 
+    @undoable
     def bringToSliceCenter(self, sceneObject):
         """Leva o centro do giro do objeto para o meio do corte axial."""
         point = self.sliceCenter()
@@ -963,6 +1308,17 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         width, height, _ = view.sliceNode.GetDimensions()
         return self._worldFromXY(view, width / 2.0, height / 2.0)
 
+    def slicesCrossing(self):
+        """Ponto onde os três cortes se cruzam; sem três cortes, o meio do corte axial."""
+        views = [self.views2D.get(name) for name in ("Red", "Yellow", "Green")]
+        if all(view is not None for view in views):
+            matrices = [slicer.util.arrayFromVTKMatrix(view.sliceNode.GetSliceToRAS()) for view in views]
+            normals = np.array([matrix[:3, 2] for matrix in matrices])
+            offsets = np.array([matrix[:3, 2] @ matrix[:3, 3] for matrix in matrices])
+            if abs(np.linalg.det(normals)) > 0.1:  # cortes quase paralelos não têm um cruzamento útil
+                return np.linalg.solve(normals, offsets)
+        return self.sliceCenter()
+
     def resetAfterSceneClose(self):
         self.objects = []
         self.active = None
@@ -974,6 +1330,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         self.savedSliceMatrices = {}
         self.originalContour = {}
         self.originalVisibility2D = {}
+        self.clearHistory()
         for view in self.views2D.values():
             self._updateOverlay(view)
 
@@ -1005,26 +1362,31 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         return displayNode
 
     @staticmethod
-    def shiftVolumeRendering(propertyNode, offset, keepEnds=False):
+    def shiftVolumeRendering(propertyNode, offset):
         """Desloca as curvas de opacidade e cor, como a barra Shift do módulo Volume Rendering."""
         if propertyNode is None or not offset:
             return
         volumeProperty = propertyNode.GetVolumeProperty()
+        wasModifying = propertyNode.StartModify()  # a vista se atualiza uma vez só no fim
         for function, size in ((volumeProperty.GetScalarOpacity(), 4), (volumeProperty.GetRGBTransferFunction(), 6)):
             count = function.GetSize()
-            nodes = []
-            for index in range(count):
+            # Anda primeiro com a ponta para onde a curva vai, para um ponto nunca passar o vizinho.
+            for index in (reversed(range(count)) if offset > 0 else range(count)):
                 node = [0.0] * size
                 function.GetNodeValue(index, node)
-                if not (keepEnds and index in (0, count - 1)):
-                    node[0] += offset
-                nodes.append(node)
-            function.RemoveAllPoints()
-            for node in nodes:
-                if size == 4:
-                    function.AddPoint(*node)
-                else:
-                    function.AddRGBPoint(*node)
+                node[0] += offset
+                function.SetNodeValue(index, node)
+        propertyNode.EndModify(wasModifying)
+
+    @staticmethod
+    def shiftLimit(propertyNode, volume):
+        """Até onde a barra Shift vai para cada lado: o bastante para o osso sumir por completo."""
+        curve = propertyNode.GetVolumeProperty().GetScalarOpacity().GetRange()
+        width = curve[1] - curve[0]
+        if volume is not None and volume.GetImageData() is not None:
+            low, high = volume.GetImageData().GetScalarRange()
+            width = max(width, high - low)
+        return width
 
     def setVolumeRenderingVisible(self, visible):
         displayNode = self.volumeRenderingNode(self.currentVolume(), create=visible)
@@ -1085,7 +1447,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             model = scene.AddNewNodeByClass("vtkMRMLModelNode")
             model.SetName(sceneObject.name)
             model.SetAndObservePolyData(sceneObject.modelNode.GetPolyData())
-            for attribute in (ATTR_LOCKED, ATTR_FILE, ATTR_PIVOT, ATTR_MARGIN, ATTR_CUSTOM):
+            for attribute in (ATTR_LOCKED, ATTR_FILE, ATTR_PIVOT, ATTR_GRID, ATTR_MARGIN, ATTR_CUSTOM):
                 value = sceneObject.modelNode.GetAttribute(attribute)
                 if value is not None:
                     model.SetAttribute(attribute, value)
@@ -1213,8 +1575,10 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
         self._syncSlices()
         self._refreshAll()
 
-    def resetPivot(self, sceneObject):
-        sceneObject.pivot = sceneObject.center
+    @undoable
+    def resetGrid(self, sceneObject):
+        """Devolve a grade ao meio e à inclinação do objeto."""
+        sceneObject.resetGrid()
         self._afterMove()
 
     # ------------------------------------------------------------------ cortes
@@ -1377,13 +1741,15 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
                     node.SetAndObservePolyData(self._handleGeometry(key, length))
                 self.handleLength = length
             self.handleTransform.SetMatrixTransformToParent(
-                slicer.util.vtkMatrixFromArray(self.active.frameMatrix())
+                slicer.util.vtkMatrixFromArray(self.active.frameMatrix(grid=True))
             )
         for key, node in self.handleNodes.items():
             display = node.GetDisplayNode()
             display.SetColor(self._handleColor(key))
             display.SetVisibility3D(show)
             display.SetVisibility(show)
+        if self.onGridChanged:
+            self.onGridChanged()
 
     # ------------------------------------------------------------------ desenho nos cortes
 
@@ -1677,7 +2043,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             if name == "move":
                 self._drag2D(view, x, y)
             elif name == "release":
-                self.drag = None
+                self._endDrag()
                 self._afterMove()
             self._consume(view, name)
             return
@@ -1687,20 +2053,21 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
 
         if name == "press":
             if view.interactor.GetShiftKey() and self._activeMovable():
-                self.active.translate(self._worldFromXY(view, x, y) - self.active.pivotWorld())
+                with self.step():
+                    self.active.translate(self._worldFromXY(view, x, y) - self.active.pivotWorld())
                 self._afterMove()
                 self._swallow(view, name)
                 return
             hit = self._hit2D(view, x, y)
             if hit:
-                self.drag = {"view": view, "kind": hit, "last": (x, y)}
+                self._beginDrag({"view": view, "kind": hit, "last": (x, y)})
                 self._consume(view, name)
                 return
             other = self._otherAt2D(view, x, y)
             if other is not None:
                 # Seleciona e já arrasta: clicar e puxar outro objeto o move de uma vez.
                 self.setActive(other)
-                self.drag = {"view": view, "kind": "body", "last": (x, y)}
+                self._beginDrag({"view": view, "kind": "body", "last": (x, y)})
                 self._consume(view, name)
         elif name == "move":
             hover = self._hit2D(view, x, y)
@@ -1755,7 +2122,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             return None
         ratio = devicePixelRatio(view.view)
         mouse = np.array([x, y], dtype=float)
-        frame = self.active.frameMatrix()
+        frame = self.active.frameMatrix(grid=True)
         pivot = frame[:3, 3]
         length = self.active.length
         best, bestDistance = None, None
@@ -1794,7 +2161,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             if name == "move":
                 self._drag3D(view, x, y)
             elif name == "release":
-                self.drag = None
+                self._endDrag()
                 self._afterMove()
             self._consume(view, name)
             return
@@ -1806,7 +2173,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             hit = self._hit3D(view, x, y)
             if hit:
                 key, grab = hit
-                self.drag = {"view": view, "key": key, "grab": grab, "last": (x, y)}
+                self._beginDrag({"view": view, "key": key, "grab": grab, "last": (x, y)})
                 self._consume(view, name)
                 return
             body = self._bodyAt3D(view, x, y)
@@ -1815,7 +2182,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
                 sceneObject, grab = body
                 if sceneObject is not self.active:
                     self.setActive(sceneObject)
-                self.drag = {"view": view, "key": ("body",), "grab": grab, "last": (x, y)}
+                self._beginDrag({"view": view, "key": ("body",), "grab": grab, "last": (x, y)})
                 self._consume(view, name)
                 return
         elif name == "move":
@@ -1870,7 +2237,7 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             return
         step = np.array(self._dragStep(view, x, y))
         key = self.drag["key"]
-        frame = self.active.frameMatrix()
+        frame = self.active.frameMatrix(grid=True)
         axis = frame[:3, key[1]]
         pivot = frame[:3, 3]
 
@@ -1898,14 +2265,215 @@ class TADPositionerLogic(ScriptedLoadableModuleLogic):
             if np.linalg.norm(rate) < minimumAngularRate:
                 return
             angle = float(step @ rate / (rate @ rate))
-            self.active.rotate(axis, angle)
+            if view.interactor.GetShiftKey():  # Shift: gira só a grade
+                self.active.rotateGrid(axis, angle)
+            else:
+                self.active.rotate(axis, angle)
             self.drag["grab"] = transformPoint(
                 translationMatrix(pivot) @ rotationMatrix(axis, angle) @ translationMatrix(-pivot), grab
             )
         self._afterMove()
 
 
-COLUMN_NAME, COLUMN_3D, COLUMN_SLICES, COLUMN_MARGIN, COLUMN_LOCKED = range(5)
+COLUMN_NAME, COLUMN_COLOR, COLUMN_3D, COLUMN_SLICES, COLUMN_MARGIN, COLUMN_LOCKED = range(6)
+SLICER_RULER_ICON = ":/Icons/MarkupsLineMouseModePlaceAdd.png"
+
+
+def colorSwatch(color, size=16):
+    """Quadradinho arredondado na cor do objeto, com borda escura para aparecer em qualquer tema."""
+    scale = 3
+    pixmap = qt.QPixmap(size * scale, size * scale)
+    pixmap.fill(qt.QColor(0, 0, 0, 0))
+    painter = qt.QPainter()
+    painter.begin(pixmap)
+    painter.setRenderHint(qt.QPainter.Antialiasing)
+    pen = qt.QPen(qt.QColor(0, 0, 0, 110))
+    pen.setWidthF(scale)
+    painter.setPen(pen)
+    painter.setBrush(qt.QBrush(qt.QColor.fromRgbF(*[min(max(value, 0.0), 1.0) for value in color[:3]])))
+    margin = 1.5 * scale
+    painter.drawRoundedRect(qt.QRectF(margin, margin, size * scale - 2 * margin, size * scale - 2 * margin),
+                            3 * scale, 3 * scale)
+    painter.end()
+    return qt.QIcon(pixmap)
+
+
+def rulerIcon(color, size=44):
+    """Régua inclinada, desenhada na cor do texto (tema claro ou escuro)."""
+    pixmap = qt.QPixmap(size, size)
+    pixmap.fill(qt.QColor(0, 0, 0, 0))
+    painter = qt.QPainter()
+    painter.begin(pixmap)
+    painter.setRenderHint(qt.QPainter.Antialiasing)
+    painter.translate(size / 2.0, size / 2.0)
+    painter.rotate(-45)
+    pen = qt.QPen(color)
+    pen.setWidthF(size / 16.0)
+    painter.setPen(pen)
+    half, height = size * 0.56, size * 0.32
+    painter.drawRect(qt.QRectF(-half, -height / 2, 2 * half, height))
+    for index in range(1, 8):
+        x = -half + 2 * half * index / 8
+        mark = height * (0.55 if index % 2 == 0 else 0.32)
+        painter.drawLine(qt.QPointF(x, -height / 2), qt.QPointF(x, -height / 2 + mark))
+    painter.end()
+    return qt.QIcon(pixmap)
+
+
+def historyIcon(color, forward=False, size=44):
+    """Seta curva de desfazer (para a esquerda) ou refazer (para a direita)."""
+    pixmap = qt.QPixmap(size, size)
+    pixmap.fill(qt.QColor(0, 0, 0, 0))
+    painter = qt.QPainter()
+    painter.begin(pixmap)
+    painter.setRenderHint(qt.QPainter.Antialiasing)
+    if forward:
+        painter.translate(size, 0)
+        painter.scale(-1, 1)
+    pen = qt.QPen(color)
+    pen.setWidthF(size / 11.0)
+    pen.setCapStyle(qt.Qt.RoundCap)
+    pen.setJoinStyle(qt.Qt.RoundJoin)
+    painter.setPen(pen)
+
+    def line(x1, y1, x2, y2):
+        painter.drawLine(qt.QPointF(x1 * size, y1 * size), qt.QPointF(x2 * size, y2 * size))
+
+    line(0.14, 0.36, 0.62, 0.36)
+    line(0.14, 0.36, 0.32, 0.18)
+    line(0.14, 0.36, 0.32, 0.54)
+    painter.drawArc(qt.QRectF(0.40 * size, 0.36 * size, 0.44 * size, 0.44 * size), 90 * 16, -180 * 16)
+    line(0.62, 0.80, 0.36, 0.80)
+    painter.end()
+    return qt.QIcon(pixmap)
+
+
+# Desenho da janela "Criar mini-implante": tamanho em pontos e escala normal (pixels por mm).
+DRAWING_WIDTH, DRAWING_HEIGHT = 250, 400
+DRAWING_SCALE = 23.0
+DRAWING_VOXEL = 0.05
+DRAWING_HIGHLIGHT = (0.16, 0.50, 0.95)
+PART_LENGTH, PART_TRANSMUCOSAL, PART_DIAMETER = range(3)
+
+
+def miniImplantPicture(length, transmucosal, diameter, part=None, voxel=DRAWING_VOXEL):
+    """Vista de lado do mini-implante, feita da mesma função que gera o modelo 3D.
+
+    Devolve uma imagem RGBA (linhas de cima para baixo), com `voxel` mm por pixel e a parte
+    medida (rosca ou transmucoso) colorida.
+    """
+    half = HEAD_FLANGE_RADIUS + 0.1
+    across = np.arange(-half, half + voxel / 2, voxel)
+    heights = np.arange(voxel / 2, length + transmucosal + HEAD_HEIGHT, voxel)[::-1]
+    # Olha ao longo de x (a direção da fenda): guarda a profundidade do primeiro ponto dentro da peça.
+    z, y, x = np.meshgrid(heights, across, across, indexing="ij")
+    field = _miniImplantField(x, y, z, length, transmucosal, diameter)
+    inside = field < 0
+    covered = inside.any(axis=2)
+    first = inside.argmax(axis=2)
+    rows, columns = np.indices(first.shape)
+    here = field[rows, columns, first]
+    before = field[rows, columns, np.maximum(first - 1, 0)]
+    fraction = np.where(first > 0, here / np.where(before - here > 1e-9, here - before, -1.0), 0.0)
+    depth = (first - np.clip(fraction, 0.0, 1.0)) * voxel
+    depth = np.where(covered, depth, 2 * half)
+    slopeZ, slopeY = np.gradient(depth, voxel)
+    normal = np.stack([slopeY, -slopeZ, np.ones_like(depth)], axis=-1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    light = np.array([-0.45, 0.55, 0.70])
+    light /= np.linalg.norm(light)
+    shade = 0.45 + 0.55 * np.clip(normal @ light, 0.0, 1.0)
+    color = np.ones(first.shape + (3,)) * np.array([0.80, 0.82, 0.86])
+    if part in (PART_LENGTH, PART_DIAMETER):
+        color[heights < length] = DRAWING_HIGHLIGHT
+    elif part == PART_TRANSMUCOSAL:
+        color[(heights >= length) & (heights < length + transmucosal)] = DRAWING_HIGHLIGHT
+    image = np.zeros(first.shape + (4,), dtype=np.uint8)
+    image[..., :3] = np.clip(color * shade[..., None] * 255, 0, 255)
+    image[..., 3] = covered * 255
+    return image
+
+
+def pixmapFromArray(image):
+    """QPixmap a partir de uma imagem RGBA (linhas de cima para baixo)."""
+    height, width = image.shape[:2]
+    data = vtk.vtkImageData()
+    data.SetDimensions(width, height, 1)
+    data.GetPointData().SetScalars(vtk_np.numpy_to_vtk(np.ascontiguousarray(image[::-1]).reshape(-1, 4), deep=True))
+    writer = vtk.vtkPNGWriter()
+    writer.SetInputData(data)
+    writer.WriteToMemoryOn()
+    writer.Write()
+    pixmap = qt.QPixmap()
+    pixmap.loadFromData(qt.QByteArray(vtk_np.vtk_to_numpy(writer.GetResult()).tobytes()))
+    return pixmap
+
+
+def miniImplantDrawing(length, transmucosal, diameter, part, textColor, ratio=2.0):
+    """Mini-implante de lado com as três cotas; a medida `part` aparece em destaque."""
+    total = length + transmucosal + HEAD_HEIGHT
+    top, bottom = 10.0, 58.0
+    scale = min(DRAWING_SCALE, (DRAWING_HEIGHT - top - bottom) / total)
+    center = 2.2 * DRAWING_SCALE
+    tip = top + total * scale
+    threadTop = tip - length * scale
+    transmucosalTop = threadTop - transmucosal * scale
+
+    pixmap = qt.QPixmap(int(DRAWING_WIDTH * ratio), int(DRAWING_HEIGHT * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(qt.QColor(0, 0, 0, 0))
+    painter = qt.QPainter()
+    painter.begin(pixmap)
+    painter.setRenderHint(qt.QPainter.Antialiasing)
+    painter.setRenderHint(qt.QPainter.SmoothPixmapTransform)
+
+    picture = pixmapFromArray(miniImplantPicture(length, transmucosal, diameter, part))
+    width = picture.width() * DRAWING_VOXEL * scale
+    painter.drawPixmap(
+        qt.QRectF(center - width / 2, top, width, total * scale),
+        picture,
+        qt.QRectF(0, 0, picture.width(), picture.height()),
+    )
+
+    highlight = qt.QColor.fromRgbF(*DRAWING_HIGHLIGHT)
+
+    def line(x1, y1, x2, y2):
+        painter.drawLine(qt.QPointF(x1, y1), qt.QPointF(x2, y2))
+
+    def style(which):
+        pen = qt.QPen(highlight if which == part else textColor)
+        pen.setWidthF(2.0 if which == part else 1.0)
+        painter.setPen(pen)
+        font = qt.QFont(slicer.app.font())
+        font.setPixelSize(12)
+        font.setBold(which == part)
+        painter.setFont(font)
+
+    def text(x, y, width, alignment, title, value):
+        painter.drawText(
+            qt.QRectF(x, y, width, 34), int(alignment), f"{title}\n{formatMeasure(value)} mm"
+        )
+
+    edge = center + HEAD_FLANGE_RADIUS * scale + 12
+    left = int(qt.Qt.AlignLeft) | int(qt.Qt.AlignVCenter)
+    for which, upper, lower, title, value in (
+        (PART_TRANSMUCOSAL, transmucosalTop, threadTop, _("Transmucosal height"), transmucosal),
+        (PART_LENGTH, threadTop, tip, _("Thread length"), length),
+    ):
+        style(which)
+        line(edge - 5, upper, edge + 5, upper)
+        line(edge - 5, lower, edge + 5, lower)
+        line(edge, upper, edge, lower)
+        text(edge + 10, (upper + lower) / 2 - 17, DRAWING_WIDTH - edge - 10, left, title, value)
+
+    style(PART_DIAMETER)
+    radius, below = diameter / 2 * scale, tip + 12
+    line(center - radius, below - 5, center - radius, below + 5)
+    line(center + radius, below - 5, center + radius, below + 5)
+    line(center - radius, below, center + radius, below)
+    text(0, below + 7, 2 * center, int(qt.Qt.AlignHCenter) | int(qt.Qt.AlignTop), _("Diameter"), diameter)
+    painter.end()
+    return pixmap
 
 
 def eyeIcon(visible):
@@ -1931,6 +2499,8 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         ScriptedLoadableModuleWidget.setup(self)
         self.logic = TADPositionerLogic()
         self.logic.onActiveChanged = self._onLogicActiveChanged
+        self.dataProbeHidden = False
+        self.slicerShortcuts = []
 
         self._buildObjectsSection()
         self._buildAdjustSection()
@@ -1939,6 +2509,11 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._buildMeasureSection()
         self._buildPlanningSection()
         self.layout.addStretch(1)
+        self.logic.onGridChanged = self._updateGridButton
+        self._updateGridButton()
+        self.logic.onHistoryChanged = self._updateHistoryButtons
+        self._updateHistoryButtons()
+        self._buildShortcuts()
 
         # Modelos chegam à cena antes de receberem a superfície; a sincronização espera o fim do evento.
         self.syncTimer = qt.QTimer()
@@ -1955,8 +2530,73 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def enter(self):
         self._onSceneChanged()
+        self._hideDataProbe()
+        self._takeShortcuts()
+
+    def exit(self):
+        self._restoreDataProbe()
+        self._releaseShortcuts()
+
+    def _buildShortcuts(self):
+        self.shortcuts = []
+        mainWindow = slicer.util.mainWindow()
+        if mainWindow is None:
+            return
+        for keys, action in (("Ctrl+Z", self._onUndo), ("Ctrl+Shift+Z", self._onRedo), ("Ctrl+Y", self._onRedo)):
+            shortcut = qt.QShortcut(mainWindow)
+            shortcut.setKey(qt.QKeySequence(keys))
+            shortcut.setEnabled(False)
+            shortcut.activated.connect(action)
+            self.shortcuts.append(shortcut)
+
+    def _takeShortcuts(self):
+        """Ctrl/Cmd + Z vale para o módulo enquanto ele está aberto.
+
+        O menu Edit do Slicer usa as mesmas teclas; com dois donos, o Qt não aciona nenhum.
+        """
+        if self.slicerShortcuts or not self.shortcuts:
+            return
+        taken = [shortcut.key.toString() for shortcut in self.shortcuts]
+        for action in slicer.util.mainWindow().findChildren(qt.QAction):
+            if action.shortcut.toString() in taken:
+                self.slicerShortcuts.append((action, action.shortcut.toString()))
+                action.setShortcut(qt.QKeySequence())
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(True)
+
+    def _releaseShortcuts(self):
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(False)
+        for action, keys in self.slicerShortcuts:
+            action.setShortcut(qt.QKeySequence(keys))
+        self.slicerShortcuts = []
+
+    @staticmethod
+    def _dataProbe():
+        mainWindow = slicer.util.mainWindow()
+        return slicer.util.findChild(mainWindow, "DataProbeCollapsibleWidget") if mainWindow is not None else None
+
+    def _hideDataProbe(self):
+        """Esconde o "Data Probe" do Slicer enquanto o módulo está aberto, para sobrar espaço no painel."""
+        try:
+            probe = self._dataProbe()
+        except RuntimeError:  # Slicer sem o Data Probe
+            return
+        if probe is not None and not probe.isHidden():
+            probe.setVisible(False)
+            self.dataProbeHidden = True
+
+    def _restoreDataProbe(self):
+        if self.dataProbeHidden:
+            self.dataProbeHidden = False
+            self._dataProbe().setVisible(True)
 
     def cleanup(self):
+        self._restoreDataProbe()
+        self._releaseShortcuts()
+        for shortcut in self.shortcuts:
+            shortcut.deleteLater()
+        self.shortcuts = []
         self.removeObservers()
         if self.logic is not None:
             slicer.app.layoutManager().layoutChanged.disconnect(self.logic.setupViews)
@@ -1987,8 +2627,9 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         layout.addLayout(row)
 
         self.tree = qt.QTreeWidget()
-        self.tree.setColumnCount(5)
-        self.tree.setHeaderLabels([_("Model"), _("3D"), _("Slices"), _("Margin"), _("Locked")])
+        self.tree.setColumnCount(6)
+        self.tree.setHeaderLabels([_("Model"), _("Color"), _("3D"), _("Slices"), _("Margin"), _("Locked")])
+        self.tree.headerItem().setToolTip(COLUMN_COLOR, _("Color of the model in the 3D view and in the slices"))
         self.tree.headerItem().setToolTip(COLUMN_3D, _("Show or hide the model in the 3D view"))
         self.tree.headerItem().setToolTip(COLUMN_SLICES, _("Show or hide the model outline in the slice views"))
         self.tree.headerItem().setToolTip(
@@ -1999,7 +2640,7 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.tree.setMinimumHeight(110)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(COLUMN_NAME, qt.QHeaderView.Stretch)
-        for column in (COLUMN_3D, COLUMN_SLICES, COLUMN_MARGIN, COLUMN_LOCKED):
+        for column in (COLUMN_COLOR, COLUMN_3D, COLUMN_SLICES, COLUMN_MARGIN, COLUMN_LOCKED):
             self.tree.header().setSectionResizeMode(column, qt.QHeaderView.ResizeToContents)
         self.tree.currentItemChanged.connect(self._onCurrentItemChanged)
         self.tree.itemChanged.connect(self._onItemChanged)
@@ -2009,7 +2650,23 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.centerButton = qt.QPushButton(_("Bring to slice center"))
         self.centerButton.toolTip = _("Moves the selected model to the center of the axial slice.")
         self.centerButton.clicked.connect(self._onBringToCenter)
-        layout.addWidget(self.centerButton)
+
+        def historyButton(forward, toolTip, keys, action):
+            button = qt.QToolButton()
+            button.setIcon(historyIcon(button.palette.color(qt.QPalette.ButtonText), forward))
+            button.setIconSize(qt.QSize(18, 18))
+            button.toolTip = f"{toolTip} ({qt.QKeySequence(keys).toString(qt.QKeySequence.NativeText)})"
+            button.setFixedSize(28, 28)
+            button.clicked.connect(action)
+            return button
+
+        self.undoButton = historyButton(False, _("Undo"), "Ctrl+Z", self._onUndo)
+        self.redoButton = historyButton(True, _("Redo"), "Ctrl+Shift+Z", self._onRedo)
+        row = qt.QHBoxLayout()
+        row.addWidget(self.centerButton, 1)
+        row.addWidget(self.undoButton)
+        row.addWidget(self.redoButton)
+        layout.addLayout(row)
 
         row = qt.QHBoxLayout()
         self.duplicateButton = qt.QPushButton(_("Duplicate"))
@@ -2033,23 +2690,31 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.adjustButton.checked = True
         self.adjustButton.toolTip = _("When off, no model moves.")
         self.adjustButton.toggled.connect(self.logic.setAdjustEnabled)
-        layout.addWidget(self.adjustButton)
 
-        self.resetPivotButton = qt.QPushButton(_("Reset the rotation center to the middle of the model"))
-        self.resetPivotButton.clicked.connect(self._onResetPivot)
-        layout.addWidget(self.resetPivotButton)
+        # Só aparece quando a grade foi tirada do lugar com Shift.
+        self.resetGridButton = qt.QToolButton()
+        self.resetGridButton.text = "\u21ba"
+        self.resetGridButton.toolTip = _("Put the lines back in the middle of the model")
+        self.resetGridButton.clicked.connect(self._onResetGrid)
 
-        hint = qt.QLabel(
-            _(
-                "<b>3D:</b> rings rotate; arrows move the model; Shift + arrow moves only the lines; "
-                "dragging the model itself moves it in the screen plane.<br>"
-                "<b>Slices:</b> the point or the model itself moves; the blue circle rotates; "
-                "Shift + click brings the model to the point.<br>"
-                "<b>Option (Mac) / Alt (Windows):</b> slower movement. Locked models do not move."
-            )
+        self.helpButton = qt.QToolButton()
+        self.helpButton.text = "?"
+        self.helpButton.toolTip = _(
+            "<b>3D:</b> rings rotate; arrows move the model; with Shift, rings and arrows move only the lines; "
+            "dragging the model itself moves it in the screen plane.<br>"
+            "<b>Slices:</b> the point or the model itself moves; the blue circle rotates; "
+            "Shift + click brings the model to the point.<br>"
+            "<b>Option (Mac) / Alt (Windows):</b> slower movement. Locked models do not move.<br>"
+            "<b>Cmd + Z (Mac) / Ctrl + Z (Windows):</b> undo; with Shift, redo."
         )
-        hint.wordWrap = True
-        layout.addWidget(hint)
+        self.helpButton.clicked.connect(self._onHelp)
+
+        row = qt.QHBoxLayout()
+        row.addWidget(self.adjustButton, 1)
+        for button in (self.resetGridButton, self.helpButton):
+            button.setFixedSize(28, 28)
+            row.addWidget(button)
+        layout.addLayout(row)
 
     def _buildSlicesSection(self):
         section, layout = self._section(_("Slices"))
@@ -2058,9 +2723,9 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         form = qt.QFormLayout()
         self.slicesModeCombo = qt.QComboBox()
+        self.slicesModeCombo.addItem(_("Stay still"), SLICES_STILL)  # o primeiro é o padrão
         self.slicesModeCombo.addItem(_("Follow the model"), SLICES_FOLLOW)
         self.slicesModeCombo.addItem(_("Align to the long axis"), SLICES_ALIGN)
-        self.slicesModeCombo.addItem(_("Stay still"), SLICES_STILL)
         self.slicesModeCombo.currentIndexChanged.connect(self._onSlicesMode)
         form.addRow(_("Slice views should:"), self.slicesModeCombo)
         layout.addLayout(form)
@@ -2076,11 +2741,25 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.volumeRenderingCheck.toggled.connect(self._onVolumeRenderingToggled)
         layout.addWidget(self.volumeRenderingCheck)
 
-        # A mesma barra do módulo Volume Rendering (Preset + Shift).
+        # A lista de presets é a do módulo Volume Rendering. A barra Shift dele, fora de lá, fica com um
+        # limite curto demais (o osso não some por completo); por isso a barra daqui é própria.
         self.presetWidget = slicer.qSlicerVolumeRenderingPresetComboBox()
         self.presetWidget.setMRMLScene(slicer.modules.volumerendering.logic().GetPresetsScene())
-        self.presetWidget.connect("presetOffsetChanged(double,double,bool)", self._onPresetOffset)
+        for child in self.presetWidget.findChildren(qt.QWidget):
+            if child.objectName in ("PresetOffsetSlider", "label"):
+                child.hide()
+        self.presetWidget.connect("currentNodeChanged(vtkMRMLNode*)", self._resetShift)
         layout.addWidget(self.presetWidget)
+
+        self.shiftSlider = ctk.ctkDoubleSlider()
+        self.shiftSlider.orientation = qt.Qt.Horizontal
+        self.shiftSlider.toolTip = _("Makes the bone more or less visible.")
+        self.shiftSlider.valueChanged.connect(self._onShift)
+        self.shiftValue = 0.0
+        row = qt.QHBoxLayout()
+        row.addWidget(qt.QLabel(_("Shift:")))
+        row.addWidget(self.shiftSlider, 1)
+        layout.addLayout(row)
 
     def _refreshVolumeRendering(self):
         volume = self.logic.currentVolume()
@@ -2092,10 +2771,25 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         propertyNode = displayNode.GetVolumePropertyNode() if displayNode is not None else None
         if self.presetWidget.mrmlVolumePropertyNode() is not propertyNode:
             self.presetWidget.setMRMLVolumePropertyNode(propertyNode)
+            self._resetShift()
         self.presetWidget.enabled = propertyNode is not None and self.volumeRenderingCheck.checked
+        self.shiftSlider.enabled = self.presetWidget.enabled
 
-    def _onPresetOffset(self, offset, _yOffset, keepEnds):
-        self.logic.shiftVolumeRendering(self.presetWidget.mrmlVolumePropertyNode(), offset, keepEnds)
+    def _resetShift(self, _preset=None):
+        """Curva nova (outro preset ou outra tomografia): a barra volta ao meio, com o limite dela."""
+        curve = self.presetWidget.currentNode() or self.presetWidget.mrmlVolumePropertyNode()
+        if curve is None:
+            return
+        limit = self.logic.shiftLimit(curve, self.logic.currentVolume())
+        wasBlocked = self.shiftSlider.blockSignals(True)
+        self.shiftSlider.minimum, self.shiftSlider.maximum = -limit, limit
+        self.shiftSlider.singleStep, self.shiftSlider.pageStep = limit / 500.0, limit / 50.0
+        self.shiftSlider.value = self.shiftValue = 0.0
+        self.shiftSlider.blockSignals(wasBlocked)
+
+    def _onShift(self, value):
+        offset, self.shiftValue = value - self.shiftValue, value
+        self.logic.shiftVolumeRendering(self.presetWidget.mrmlVolumePropertyNode(), offset)
 
     def _onVolumeRenderingToggled(self, checked):
         isNew = checked and self.logic.volumeRenderingNode(self.logic.currentVolume()) is None
@@ -2111,9 +2805,15 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         section, layout = self._section(_("Measurements"))
         self.layout.addWidget(section)
 
-        measure = qt.QPushButton(_("Measure distance (click two points)"))
-        measure.clicked.connect(self._onMeasure)
-        layout.addWidget(measure)
+        self.measureButton = qt.QPushButton(_("Measure distance"))
+        self.measureButton.toolTip = _("Click two points in the slices or in the 3D view.")
+        icon = qt.QIcon(SLICER_RULER_ICON)  # a mesma régua da barra de medidas do Slicer
+        if icon.isNull():
+            icon = rulerIcon(self.measureButton.palette.color(qt.QPalette.ButtonText))
+        self.measureButton.setIcon(icon)
+        self.measureButton.setIconSize(qt.QSize(22, 22))
+        self.measureButton.clicked.connect(self._onMeasure)
+        layout.addWidget(self.measureButton)
 
         self.measureList = qt.QListWidget()
         self.measureList.setMaximumHeight(80)
@@ -2144,7 +2844,7 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.tree.clear()
         activeItem = None
         for sceneObject in objects:
-            item = qt.QTreeWidgetItem([sceneObject.name, "", "", "", ""])
+            item = qt.QTreeWidgetItem([sceneObject.name, "", "", "", "", ""])
             item.setFlags(item.flags() | qt.Qt.ItemIsUserCheckable)
             item.setCheckState(COLUMN_LOCKED, qt.Qt.Checked if sceneObject.locked else qt.Qt.Unchecked)
             self._updateEyes(item, sceneObject)
@@ -2165,8 +2865,8 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.duplicateButton.enabled = active is not None
         self.resizeButton.enabled = active is not None and active.customSize() is not None and active.movable()
         self.removeButton.enabled = active is not None
-        self.resetPivotButton.enabled = active is not None
         self.saveButton.enabled = bool(self.logic.objects)
+        self._updateGridButton()
 
     def _objectForItem(self, item):
         if item is None:
@@ -2196,10 +2896,17 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         for column, on, shownText, hiddenText in states:
             item.setIcon(column, eyeIcon(on))
             item.setToolTip(column, shownText if on else hiddenText)
+        color = sceneObject.color()
+        if color is not None:
+            item.setIcon(COLUMN_COLOR, colorSwatch(color))
+            item.setToolTip(COLUMN_COLOR, _("Click to change the color"))
 
     def _onItemClicked(self, item, column):
         sceneObject = self._objectForItem(item)
         if sceneObject is None:
+            return
+        if column == COLUMN_COLOR:
+            self.showColorMenu(sceneObject, item)
             return
         if column == COLUMN_3D:
             self.logic.setVisible3D(sceneObject, not sceneObject.visible3D())
@@ -2214,6 +2921,61 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         else:
             return
         self._updateEyes(item, sceneObject)
+
+    def showColorMenu(self, sceneObject, item=None):
+        """Menu de cores do quadradinho da lista: a paleta e "Outra cor..." (seletor completo)."""
+        if item is None:
+            item = self.tree.topLevelItem(self.logic.objects.index(sceneObject))
+        menu = qt.QMenu(self.tree)
+        menu.setObjectName("ColorMenu")
+        panel = qt.QWidget()
+        grid = qt.QGridLayout(panel)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setSpacing(4)
+        current = sceneObject.color()
+
+        def choose(color, *_ignored):
+            menu.close()
+            self.logic.setColor(sceneObject, color)
+            self._refreshPanel()
+
+        names = {
+            "Gray": _("Gray"), "Cyan": _("Cyan"), "Orange": _("Orange"), "Purple": _("Purple"), "Pink": _("Pink"),
+            "Green": _("Green"), "Blue": _("Blue"), "Red": _("Red"), "Navy": _("Navy blue"), "Mint": _("Mint green"),
+        }
+        for index, (name, color) in enumerate(MINI_IMPLANT_COLORS):
+            button = qt.QToolButton()
+            button.setObjectName("Color" + name)
+            button.setIcon(colorSwatch(color, 24))
+            button.setIconSize(qt.QSize(24, 24))
+            button.setAutoRaise(True)
+            button.setCheckable(True)
+            button.setChecked(current is not None and np.allclose(current, color, atol=1e-3))
+            button.toolTip = names[name]
+            button.clicked.connect(functools.partial(choose, color))
+            grid.addWidget(button, index // COLOR_MENU_COLUMNS, index % COLOR_MENU_COLUMNS)
+
+        def other(*_ignored):
+            menu.close()
+            start = qt.QColor.fromRgbF(*(current or (1.0, 1.0, 1.0)))
+            chosen = qt.QColorDialog.getColor(start, slicer.util.mainWindow(), _("Color of “{name}”").format(
+                name=sceneObject.name))
+            if chosen.isValid():
+                choose((chosen.redF(), chosen.greenF(), chosen.blueF()))
+
+        otherButton = qt.QPushButton(_("Other color..."))
+        otherButton.setObjectName("OtherColor")
+        otherButton.clicked.connect(other)
+        rows = (len(MINI_IMPLANT_COLORS) + COLOR_MENU_COLUMNS - 1) // COLOR_MENU_COLUMNS
+        grid.addWidget(otherButton, rows, 0, 1, COLOR_MENU_COLUMNS)
+        action = qt.QWidgetAction(menu)
+        action.setDefaultWidget(panel)
+        menu.addAction(action)
+        rect = self.tree.visualItemRect(item)
+        left = self.tree.header().sectionViewportPosition(COLUMN_COLOR)
+        menu.popup(self.tree.viewport().mapToGlobal(qt.QPoint(left, rect.bottom() + 1)))
+        self.colorMenu = menu
+        return menu
 
     def clickColumn(self, sceneObject, column):
         """Mesma ação de clicar em um olho da lista."""
@@ -2300,11 +3062,20 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def makeCreateDialog(self, values=None, resize=False):
         dialog = qt.QDialog(slicer.util.mainWindow())
         dialog.setWindowTitle(_("Change mini-implant size") if resize else _("Create mini-implant"))
-        form = qt.QFormLayout(dialog)
+        outer = qt.QVBoxLayout(dialog)
         note = qt.QLabel(_("Own design with an estimated shape, generated from the measurements below. "
-                           "It is not a commercial product."))
+                           "It is not a commercial product. "
+                           "Generating it takes from 15 seconds to 1 minute, depending on the computer."))
         note.wordWrap = True
-        form.addRow(note)
+        outer.addWidget(note)
+        content = qt.QHBoxLayout()
+        outer.addLayout(content)
+        form = qt.QFormLayout()
+        content.addLayout(form)
+        drawing = qt.QLabel()
+        drawing.objectName = "MiniImplantDrawing"
+        drawing.setFixedSize(DRAWING_WIDTH, DRAWING_HEIGHT)
+        content.addWidget(drawing)
         boxes = []
         for label, (low, high), step, value in zip(
             (_("Thread length (mm):"), _("Transmucosal height (mm):"), _("Diameter (mm):")),
@@ -2328,7 +3099,36 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         okButton.setDefault(True)
-        form.addRow(buttons)
+        outer.addWidget(buttons)
+
+        state = {"part": PART_LENGTH}
+
+        def redraw():
+            color = dialog.palette.color(qt.QPalette.WindowText)
+            drawing.setPixmap(miniImplantDrawing(*(box.value for box in boxes), state["part"], color))
+
+        def select(part):
+            if part != state["part"]:
+                state["part"] = part
+                redraw()
+
+        def followFocus():
+            for part, box in enumerate(boxes):
+                if box.hasFocus():
+                    select(part)
+
+        def onValueChanged(part):
+            state["part"] = part
+            redraw()
+
+        for part, box in enumerate(boxes):
+            box.valueChanged.connect(lambda _value, part=part: onValueChanged(part))
+        # O destaque segue a caixa em uso. O relógio é filho da janela e acaba junto com ela.
+        focusTimer = qt.QTimer(dialog)
+        focusTimer.setInterval(100)
+        focusTimer.timeout.connect(followFocus)
+        focusTimer.start()
+        redraw()
         return dialog, boxes, buttons
 
     def createMiniImplant(self, length, transmucosal, diameter, voxel=GENERATOR_VOXEL):
@@ -2343,6 +3143,18 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             slicer.util.showStatusMessage("")
         self._refreshPanel()
         return sceneObject
+
+    def _onUndo(self):
+        if self.logic.undo():
+            self._refreshPanel()
+
+    def _onRedo(self):
+        if self.logic.redo():
+            self._refreshPanel()
+
+    def _updateHistoryButtons(self):
+        self.undoButton.enabled = bool(self.logic.undoSteps)
+        self.redoButton.enabled = bool(self.logic.redoSteps)
 
     def _onBringToCenter(self):
         if self.logic.active is not None:
@@ -2366,9 +3178,18 @@ class TADPositionerWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.logic.remove(sceneObject)
         self._refreshPanel()
 
-    def _onResetPivot(self):
+    def _onResetGrid(self):
         if self.logic.active is not None:
-            self.logic.resetPivot(self.logic.active)
+            self.logic.resetGrid(self.logic.active)
+
+    def _updateGridButton(self):
+        active = self.logic.active
+        self.resetGridButton.setVisible(active is not None and active.movable() and active.gridMoved())
+
+    def _onHelp(self):
+        """Mostra a ajuda também no clique, para quem não espera a dica aparecer."""
+        corner = self.helpButton.mapToGlobal(qt.QPoint(0, self.helpButton.height))
+        qt.QToolTip.showText(corner, self.helpButton.toolTip, self.helpButton)
 
     def _onSlicesMode(self, _index=None):
         self.logic.setSlicesMode(self.slicesModeCombo.currentData)
@@ -2619,6 +3440,18 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
             self.testCreateMiniImplant,
             self.testResizeMiniImplant,
             self.testVolumeRendering,
+            self.testNewMiniImplantEntersAtSlices,
+            self.testStlKeepsFilePositionAndLocks,
+            self.test3DShiftRing,
+            self.testSizeDrawing,
+            self.testDataProbe,
+            self.testUndoMovements,
+            self.testUndoResize,
+            self.testUndoRemoveAndCreate,
+            self.testUndoKeepsOutsideChanges,
+            self.testUndoShortcut,
+            self.testMiniImplantColors,
+            self.testMeasureIcon,
         ):
             self.setUp()
             self.delayDisplay(test.__name__, 1)
@@ -2812,7 +3645,7 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         self.assertClose(sceneObject.matrix()[:3, :3], rotation, 1e-12, "a angulação não pode mudar")
         self.assertClose(sceneObject.pivot, pivotInModel, 1e-12, "o centro do giro vai junto")
         self.assertClose(sceneObject.pivotWorld(), self.logic._worldFromXY(red, *np.round(target)), 0.01)
-        self.widget._onResetPivot()
+        self.widget._onResetGrid()
         self.assertClose(sceneObject.pivotWorld(), sceneObject.centerWorld())
 
     def testControlSizes(self):
@@ -2977,6 +3810,10 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         self.assertFalse(other.GetDisplayNode().GetVisibility2D(), "volta ao estado que cada objeto tinha")
 
     def testSliceModes(self):
+        logic = TADPositionerLogic()
+        self.assertEqual(logic.slicesMode, SLICES_STILL, "padrão: cortes parados")
+        logic.cleanup()
+        self.assertEqual(self.widget.slicesModeCombo.itemData(0), SLICES_STILL)
         sceneObject = self.add()
         view = self.view3D()
         yellow = self.logic.views2D["Yellow"]
@@ -3069,6 +3906,8 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         moved.translate([4.0, -3.0, 2.0])
         moved.rotate([0.3, 0.5, 0.8], 0.7)
         moved.setPivotWorld(moved.pivotWorld() + moved.frameMatrix()[:3, 2])
+        moved.rotateGrid([0.0, 1.0, 0.2], 0.5)
+        grid = moved.frameMatrix(grid=True)
         moved.setShowMargin(True)
         locked = self.logic.duplicate(moved)
         locked.setShowMargin(False)
@@ -3103,6 +3942,7 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
             self.assertClose(item.matrix(), matrix, 1e-4, f"{item.name} deve voltar na mesma posição")
             self.assertEqual(item.locked, wasLocked)
             self.assertClose(item.pivot, pivot, 1e-4)
+            self.assertClose(item.frameMatrix(grid=True)[:3, :3], grid[:3, :3], 1e-4, "a grade volta como estava")
             self.assertIsNotNone(item.ownTransform())
 
     def testEyes(self):
@@ -3269,9 +4109,10 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         self.assertEqual(sceneObject.name, miniImplantName(8.0, 2.0, 1.5))
         self.assertEqual(sceneObject.modelNode.GetAttribute(ATTR_CUSTOM), "8 2 1.5")
         self.assertEqual(openEdgeCount(sceneObject.modelNode.GetPolyData()), 0, "malha fechada")
+        self.assertIsNone(sceneObject.modelNode.GetPolyData().GetPointData().GetScalars(), "cor própria, não por valor")
         self.assertAlmostEqual(sceneObject.length, 8.0 + 2.0 + HEAD_HEIGHT, delta=0.15)
         self.assertAlmostEqual(sceneObject.diameter, 2 * HEAD_FLANGE_RADIUS, delta=0.15)
-        self.assertClose(sceneObject.pivotWorld(), self.logic.sliceCenter(), 1e-6)
+        self.assertClose(sceneObject.pivotWorld(), self.logic.slicesCrossing(), 1e-6)
         self.assertGreater(float(sceneObject.frameMatrix()[:3, 2] @ [0, 0, 1]) ** 2, 0.99, "longo eixo em pé")
         self.assertEqual(self.widget.lastCustomSize(), (8.0, 2.0, 1.5))
         self.assertEqual(self.treeItem(sceneObject).text(0), sceneObject.name)
@@ -3328,8 +4169,48 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         self.assertFalse(self.widget.resizeButton.enabled)
         self.assertFalse(self.logic.resizeMiniImplant(other, 8.0, 2.0, 1.5, voxel=0.05))
 
+    def testMiniImplantColors(self):
+        palette = [color for _name, color in MINI_IMPLANT_COLORS]
+        first, second, third = self.add(), self.add(), self.add()
+        for sceneObject, color in zip((first, second, third), palette):
+            self.assertClose(sceneObject.color(), color, 1e-6)
+        self.assertClose(palette[0], (0.80, 0.82, 0.86), 1e-9)  # cinza, ciano, laranja, roxo, rosa...
+        copy = self.logic.duplicate(third)
+        self.assertClose(copy.color(), palette[3], 1e-6, "a cópia ganha a cor seguinte")
+        self.assertClose(third.color(), palette[2], 1e-6, "o original não muda")
+
+        # Quadradinho da lista: menu com a paleta e "Outra cor...".
+        self.widget.clickColumn(second, COLUMN_COLOR)
+        menu = self.widget.colorMenu
+        buttons = [button for button in menu.findChildren(qt.QToolButton) if button.objectName.startswith("Color")]
+        self.assertEqual(len(buttons), len(palette))
+        self.assertTrue(menu.findChild(qt.QToolButton, "ColorCyan").checked, "a cor atual aparece marcada")
+        self.assertIsNotNone(menu.findChild(qt.QPushButton, "OtherColor"))
+        menu.findChild(qt.QToolButton, "ColorPink").click()
+        slicer.app.processEvents()
+        self.assertClose(second.color(), palette[4], 1e-6)
+        self.assertClose(second.modelNode.GetDisplayNode().GetColor(), palette[4], 1e-6, "vale no 3D e nos cortes")
+        item = self.treeItem(second)
+        self.assertFalse(item.icon(COLUMN_COLOR).isNull())
+
+        self.widget._onUndo()
+        self.assertClose(second.color(), palette[1], 1e-6, "trocar a cor entra no desfazer")
+        self.widget._onRedo()
+        self.assertClose(second.color(), palette[4], 1e-6)
+
+        # Uma cor que ficou livre é a próxima a ser usada.
+        self.logic.remove(first)
+        self.assertClose(self.add().color(), palette[0], 1e-6)
+
+    def testMeasureIcon(self):
+        self.assertFalse(qt.QIcon(SLICER_RULER_ICON).isNull(), "a régua do Slicer existe")
+        self.assertFalse(self.widget.measureButton.icon.isNull())
+
     def testVolumeRendering(self):
         widget = self.widget
+        voxels = slicer.util.arrayFromVolume(self.volume)
+        voxels[0, 0, 0], voxels[0, 0, 1] = -1000, 3095  # faixa de valores de um exame real
+        slicer.util.arrayFromVolumeModified(self.volume)
         self.assertIsNone(self.logic.volumeRenderingNode(self.volume), "sem renderização até a pessoa ligar")
         self.assertFalse(widget.volumeRenderingCheck.checked)
         self.assertFalse(widget.presetWidget.enabled)
@@ -3348,11 +4229,34 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
             return node[0]
 
         before = firstPoint()
-        slider = widget.presetWidget.findChild(ctk.ctkDoubleSlider, "PresetOffsetSlider")
-        self.assertIsNotNone(slider)
+        slider = widget.shiftSlider
+        self.assertTrue(slider.enabled)
         slider.value = slider.value + 0.25 * (slider.maximum - slider.minimum)
         slicer.app.processEvents()
         self.assertGreater(firstPoint(), before + 1.0, "a barra Shift desloca a curva")
+
+        # Enquanto a barra anda, a curva nunca fica vazia (vazia, a vista pisca preto)
+        # e a tomografia é avisada uma vez só por movimento.
+        sizes, notices = [], []
+        opacityFunction = propertyNode.GetVolumeProperty().GetScalarOpacity()
+        colorFunction = propertyNode.GetVolumeProperty().GetRGBTransferFunction()
+        watchers = [
+            (opacityFunction, opacityFunction.AddObserver(vtk.vtkCommand.ModifiedEvent,
+                                                          lambda *_: sizes.append(opacityFunction.GetSize()))),
+            (colorFunction, colorFunction.AddObserver(vtk.vtkCommand.ModifiedEvent,
+                                                      lambda *_: sizes.append(colorFunction.GetSize()))),
+            (propertyNode, propertyNode.AddObserver(vtk.vtkCommand.ModifiedEvent, lambda *_: notices.append(1))),
+        ]
+        counts = (opacityFunction.GetSize(), colorFunction.GetSize())
+        for value in (slider.value + 300.0, slider.value - 900.0):
+            notices.clear()
+            slider.value = value
+            self.assertLessEqual(len(notices), 1, "um aviso por movimento")
+        for watched, tag in watchers:
+            watched.RemoveObserver(tag)
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(min(sizes), min(counts), "a curva nunca fica vazia")
+        self.assertEqual((opacityFunction.GetSize(), colorFunction.GetSize()), counts)
         self.assertEqual(widget.presetWidget.currentNode().GetName(), VOLUME_RENDERING_PRESET)
 
         other = slicer.modules.volumerendering.logic().GetPresetByName("CT-AAA")
@@ -3362,6 +4266,21 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         other.GetVolumeProperty().GetScalarOpacity().GetNodeValue(1, node)
         self.assertAlmostEqual(firstPoint(), node[0], delta=1e-3, msg="trocar o preset aplica as curvas dele")
 
+        # A barra precisa chegar aos extremos: tudo some de um lado e tudo aparece do outro.
+        low, high = self.volume.GetImageData().GetScalarRange()
+        opacity = propertyNode.GetVolumeProperty().GetScalarOpacity
+        for name in ("CT-AAA2", "CT-Bone"):
+            widget.presetWidget.setCurrentNode(slicer.modules.volumerendering.logic().GetPresetByName(name))
+            slicer.app.processEvents()
+            slider.value = slider.maximum
+            slicer.app.processEvents()
+            self.assertEqual(opacity().GetValue(high), 0.0, f"{name}: no máximo, o osso some por completo")
+            widget._refreshVolumeRendering()
+            self.assertEqual(slider.value, slider.maximum, "atualizar o painel não mexe na barra")
+            slider.value = slider.minimum
+            slicer.app.processEvents()
+            self.assertGreater(opacity().GetValue(low), 0.0)
+
         widget.volumeRenderingCheck.checked = False
         self.assertFalse(displayNode.GetVisibility())
         self.assertFalse(widget.presetWidget.enabled)
@@ -3370,3 +4289,268 @@ class TADPositionerTest(ScriptedLoadableModuleTest):
         displayNode.SetVisibility(True)
         widget.enter()
         self.assertTrue(widget.volumeRenderingCheck.checked)
+
+    def placeSlices(self, point):
+        for view in self.logic.views2D.values():
+            view.sliceNode.JumpSliceByOffsetting(*point)
+
+    def testNewMiniImplantEntersAtSlices(self):
+        point = np.array([6.0, -7.0, 8.0])
+        for mode in (SLICES_STILL, SLICES_FOLLOW, SLICES_ALIGN):
+            self.logic.setSlicesMode(mode)
+            self.placeSlices(point)
+            self.assertClose(self.logic.slicesCrossing(), point, 1e-6)
+            sceneObject = self.widget.createMiniImplant(6.0, 1.0, 1.5, voxel=0.08)
+            self.assertClose(sceneObject.pivotWorld(), point, 1e-6, f"entra onde os cortes se cruzam ({mode})")
+            self.assertClose(self.logic.slicesCrossing(), point, 1e-6, f"os cortes não saem do lugar ({mode})")
+            self.logic.remove(sceneObject)
+
+    def testStlKeepsFilePositionAndLocks(self):
+        self.logic.setSlicesMode(SLICES_FOLLOW)
+        point = np.array([6.0, -7.0, 8.0])
+
+        def add(name, polyData):
+            path = os.path.join(slicer.app.temporaryPath, name)
+            writer = vtk.vtkSTLWriter()
+            writer.SetFileName(path)
+            writer.SetInputData(polyData)
+            writer.Write()
+            self.placeSlices(point)
+            return self.widget.addFiles([path])[0]
+
+        def cube(size, center):
+            source = vtk.vtkCubeSource()
+            source.SetXLength(size[0]), source.SetYLength(size[1]), source.SetZLength(size[2])
+            source.SetCenter(*center)
+            triangles = vtk.vtkTriangleFilter()
+            triangles.SetInputConnection(source.GetOutputPort())
+            triangles.Update()
+            return triangles.GetOutput()
+
+        catalog = add("catalogo.stl", cube((3, 3, 12), (0, 0, 6)))
+        self.assertClose(catalog.matrix(), np.eye(4), 1e-12, "STL sempre entra na posição do arquivo")
+        arch = add("maxila.stl", cube((60, 50, 20), (0, 0, 0)))
+        self.assertClose(arch.matrix(), np.eye(4), 1e-12, "a maxila fica na posição do arquivo")
+        self.assertTrue(arch.locked, "objeto grande entra travado")
+        self.assertEqual(self.treeItem(arch).checkState(COLUMN_LOCKED), qt.Qt.Checked)
+        self.assertTrue(arch.visibleInSlices(), "travado, mas com o contorno nos cortes")
+        self.assertFalse(catalog.locked)
+        self.widget.setLocked(arch, False)
+        self.assertTrue(arch.movable(), "destravar libera o movimento")
+        placed = add("posicionado.stl", cube((3, 3, 12), (20, 15, 10)))
+        self.assertClose(placed.matrix(), np.eye(4), 1e-12, "peça já posicionada não sai do lugar")
+
+    def test3DShiftRing(self):
+        sceneObject = self.add()
+        view = self.view3D()
+        button = self.widget.resetGridButton
+        self.assertTrue(button.isHidden(), "grade no lugar: sem o botão de voltar")
+        matrix = sceneObject.matrix()
+        frame = sceneObject.frameMatrix(grid=True)
+        pivot, axis, longAxis = frame[:3, 3], frame[:3, 0], frame[:3, 2]
+        grab = pivot + RING_RADIUS * sceneObject.length * longAxis
+        start = self.logic._project(view, grab)
+        direction = self.logic._project(view, grab + np.cross(axis, grab - pivot) * 0.01) - start
+        self.mouse(view.interactor, start, start + direction / np.linalg.norm(direction) * 30, shift=True)
+        turned = sceneObject.frameMatrix(grid=True)
+        self.assertClose(sceneObject.matrix(), matrix, 1e-12, "Shift + círculo não pode girar o objeto")
+        self.assertClose(turned[:3, 0], axis, 1e-6)
+        self.assertClose(turned[:3, 3], pivot, 1e-6)
+        self.assertGreater(float(np.degrees(np.arccos(np.clip(turned[:3, 2] @ longAxis, -1, 1)))), 1.0)
+        self.assertClose(turned[:3, :3].T @ turned[:3, :3], np.eye(3), 1e-9)
+        self.assertClose(sceneObject.frameMatrix()[:3, 2], longAxis, 1e-9, "o longo eixo do objeto é o mesmo")
+        self.assertFalse(button.isHidden(), "grade fora do lugar: aparece o botão de voltar")
+
+        # A seta passa a mover o objeto na direção da grade girada.
+        before = sceneObject.pivotWorld()
+        point = turned[:3, 3] + turned[:3, 2] * MOVE_ARROW_POSITION * sceneObject.length
+        start = self.logic._project(view, point)
+        toward = self.logic._project(view, point + turned[:3, 2]) - start
+        self.mouse(view.interactor, start, start + toward / np.linalg.norm(toward) * 30)
+        moved = sceneObject.pivotWorld() - before
+        self.assertGreater(float(moved @ turned[:3, 2]), 0.1)
+        self.assertClose(moved, turned[:3, 2] * float(moved @ turned[:3, 2]), 1e-6)
+
+        button.click()
+        self.assertClose(sceneObject.frameMatrix(grid=True), sceneObject.frameMatrix(), 1e-9)
+        self.assertTrue(button.isHidden())
+
+    def testSizeDrawing(self):
+        dialog, boxes, _buttons = self.widget.makeCreateDialog((8.0, 2.0, 1.5))
+        drawing = dialog.findChild(qt.QLabel, "MiniImplantDrawing")
+
+        def pixels():
+            image = drawing.pixmap.toImage()
+            return [image.pixel(x, y) for x in range(0, image.width(), 3) for y in range(0, image.height(), 3)]
+
+        first = pixels()
+        self.assertGreater(len(set(first)), 10, "o desenho não pode estar vazio")
+        boxes[0].setValue(12.0)
+        longer = pixels()
+        self.assertNotEqual(first, longer, "o desenho acompanha os números")
+        boxes[1].setValue(0.0)  # sem transmucoso também precisa desenhar
+        self.assertNotEqual(longer, pixels())
+        dialog.reject()
+        dialog.deleteLater()
+
+        heights = [(miniImplantPicture(length, 2.0, 1.5)[..., 3] > 0).any(axis=1).sum() for length in (8.0, 10.0)]
+        self.assertAlmostEqual((heights[1] - heights[0]) * DRAWING_VOXEL, 2.0, delta=0.11)
+
+    def testDataProbe(self):
+        probe = self.widget._dataProbe()
+        self.assertTrue(probe.isHidden(), "escondido com o módulo aberto")
+        slicer.util.selectModule("Data")
+        slicer.app.processEvents()
+        self.assertFalse(probe.isHidden(), "volta ao sair do módulo")
+        slicer.util.selectModule("TADPositioner")
+        slicer.app.processEvents()
+        self.assertTrue(probe.isHidden())
+
+    def testUndoMovements(self):
+        sceneObject = self.add()
+        logic = self.logic
+        logic.clearHistory()
+        self.assertFalse(self.widget.undoButton.enabled)
+        start = sceneObject.matrix()
+        view = self.view3D()
+        self.arrowDrag(view, sceneObject, "move", MOVE_ARROW_POSITION)
+        dragged = sceneObject.matrix()
+        self.assertGreater(np.linalg.norm(dragged - start), 0.1)
+        self.assertEqual(len(logic.undoSteps), 1, "um arraste inteiro é um passo só")
+        self.arrowDrag(view, sceneObject, "move", MOVE_ARROW_POSITION, shift=True)
+        self.assertTrue(sceneObject.gridMoved())
+        sceneObject.modelNode.GetDisplayNode().SetColor(0.1, 0.2, 0.3)
+        logic.bringToSliceCenter(sceneObject)
+        self.assertEqual(len(logic.undoSteps), 3)
+
+        self.widget.undoButton.click()
+        self.assertClose(sceneObject.matrix(), dragged, 1e-9, "desfaz o trazer para o centro")
+        self.assertTrue(sceneObject.gridMoved())
+        self.widget.undoButton.click()
+        self.assertFalse(sceneObject.gridMoved(), "desfaz o Shift + seta")
+        self.widget.undoButton.click()
+        self.assertClose(sceneObject.matrix(), start, 1e-9, "desfaz o arraste")
+        self.assertFalse(self.widget.undoButton.enabled)
+        self.assertFalse(logic.undo())
+        self.assertClose(sceneObject.modelNode.GetDisplayNode().GetColor(), (0.1, 0.2, 0.3), 1e-9)
+
+        for _index in range(3):
+            self.widget.redoButton.click()
+        self.assertClose(sceneObject.pivotWorld(), logic.sliceCenter(), 1e-4)
+        self.assertFalse(self.widget.redoButton.enabled)
+        logic.undo()
+        logic.setLocked(sceneObject, True)
+        self.assertFalse(self.widget.redoButton.enabled, "uma ação nova encerra o refazer")
+        logic.undo()
+        self.assertFalse(sceneObject.locked)
+
+        # Um clique sem arrastar não vira passo.
+        count = len(logic.undoSteps)
+        point = logic._project(view, sceneObject.frameMatrix(grid=True)[:3, 3]
+                               + sceneObject.frameMatrix(grid=True)[:3, 2] * MOVE_ARROW_POSITION * sceneObject.length)
+        self.mouse(view.interactor, point, point)
+        self.assertEqual(len(logic.undoSteps), count)
+
+    def testUndoResize(self):
+        sceneObject = self.widget.createMiniImplant(8.0, 2.0, 1.5, voxel=0.08)
+        sceneObject.rotate([1.0, 0.3, 0.0], 0.4)
+        self.logic.setShowMargin(sceneObject, True)
+        margin = sceneObject.marginSurface()
+        surface, matrix = sceneObject.modelNode.GetPolyData(), sceneObject.matrix()
+        self.widget.resizeMiniImplant(sceneObject, 10.0, 3.0, 2.0, voxel=0.08)
+        resized = sceneObject.matrix()
+        self.widget._onUndo()
+        self.assertIs(sceneObject.modelNode.GetPolyData(), surface, "volta sem gerar de novo")
+        self.assertIs(sceneObject.marginSurface(), margin)
+        self.assertEqual(sceneObject.customSize(), (8.0, 2.0, 1.5))
+        self.assertEqual(sceneObject.name, miniImplantName(8.0, 2.0, 1.5))
+        self.assertEqual(self.treeItem(sceneObject).text(0), sceneObject.name)
+        self.assertClose(sceneObject.matrix(), matrix, 1e-9)
+        self.assertFalse(sceneObject.gridMoved())
+        self.widget._onRedo()
+        self.assertEqual(sceneObject.customSize(), (10.0, 3.0, 2.0))
+        self.assertClose(sceneObject.matrix(), resized, 1e-9)
+        self.assertAlmostEqual(sceneObject.length, 10.0 + 3.0 + HEAD_HEIGHT, delta=0.2)
+
+    def testUndoRemoveAndCreate(self):
+        first = self.add()
+        second = self.logic.duplicate(first)
+        self.logic.setShowMargin(first, True)
+        first.modelNode.GetDisplayNode().SetColor(0.1, 0.2, 0.3)
+        self.logic.setActive(first)
+        matrix, identifier, length = first.matrix(), first.identifier, first.length
+        self.logic.remove(first)
+        self.render()
+        self.assertEqual(len(self.logic.objects), 1)
+
+        self.widget._onUndo()
+        self.render()
+        self.assertEqual([item.name for item in self.logic.objects], ["mini_implante_teste", "mini_implante_teste (2)"])
+        back = self.logic.objects[0]
+        self.assertEqual(back.identifier, identifier)
+        self.assertClose(back.matrix(), matrix, 1e-9)
+        self.assertAlmostEqual(back.length, length, delta=1e-6)
+        self.assertTrue(back.showMargin)
+        self.assertTrue(back.movable())
+        self.assertTrue(back.visibleInSlices())
+        self.assertClose(back.modelNode.GetDisplayNode().GetColor(), (0.1, 0.2, 0.3), 1e-9)
+        self.assertEqual(back.modelNode.GetAttribute(ATTR_FILE), self.stlPath)
+        self.assertEqual(self.widget.tree.topLevelItemCount, 2)
+
+        self.widget._onUndo()  # desfaz a duplicação
+        self.render()
+        self.assertEqual([item.name for item in self.logic.objects], ["mini_implante_teste"])
+        self.assertIsNone(second.modelNode.GetScene())
+        self.assertIs(self.logic.active, self.logic.objects[0], "o que sobrou fica selecionado")
+        self.widget._onUndo()  # o trazer para o centro, feito antes de apagar, vale no objeto recriado
+        self.assertGreater(np.linalg.norm(self.logic.objects[0].matrix() - matrix), 0.1)
+        for _index in range(3):
+            self.widget._onRedo()
+        self.render()
+        self.assertEqual([item.name for item in self.logic.objects], ["mini_implante_teste (2)"])
+        own = [node for node in slicer.util.getNodesByClass("vtkMRMLLinearTransformNode") if node.GetAttribute(ATTR_TRANSFORM)]
+        self.assertEqual(len(own), 1, "sem transformações sobrando")
+
+    def testUndoKeepsOutsideChanges(self):
+        sceneObject = self.add()
+        outside = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLModelNode", "de fora")
+        polyData = vtk.vtkPolyData()
+        polyData.DeepCopy(sceneObject.modelNode.GetPolyData())
+        outside.SetAndObservePolyData(polyData)
+        outside.CreateDefaultDisplayNodes()
+        self.render()
+        self.assertEqual(len(self.logic.objects), 2)
+        while self.logic.undo():
+            pass
+        self.render()
+        self.assertIsNotNone(outside.GetScene(), "o que entrou por fora do módulo não é desfeito")
+        self.assertEqual([item.name for item in self.logic.objects], ["de fora"])
+        self.logic.redo()
+        self.render()
+        slicer.mrmlScene.RemoveNode(self.logic.objects[0].modelNode)
+        self.render()
+        while self.logic.undo():
+            pass
+        while self.logic.redo():
+            pass
+        self.assertEqual([item.name for item in self.logic.objects], ["de fora"], "apagado por fora não volta")
+
+    def testUndoShortcut(self):
+        mainWindow = slicer.util.mainWindow()
+        action = slicer.util.findChild(mainWindow, "EditUndoAction")
+        self.assertEqual(action.shortcut.toString(), "", "com o módulo aberto, o atalho é dele")
+        self.assertTrue(all(shortcut.enabled for shortcut in self.widget.shortcuts))
+        sceneObject = self.add()
+        before = sceneObject.matrix()
+        self.logic.setSlicesMode(SLICES_STILL)
+        with self.logic.step():
+            sceneObject.translate([1.0, 2.0, 3.0])
+        self.widget.shortcuts[0].activated.emit()
+        self.assertClose(sceneObject.matrix(), before, 1e-9)
+        slicer.util.selectModule("Data")
+        slicer.app.processEvents()
+        self.assertEqual(action.shortcut.toString(), "Ctrl+Z", "ao sair, volta para o Slicer")
+        self.assertFalse(any(shortcut.enabled for shortcut in self.widget.shortcuts))
+        slicer.util.selectModule("TADPositioner")
+        slicer.app.processEvents()
+        self.assertEqual(action.shortcut.toString(), "")
